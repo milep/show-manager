@@ -1,0 +1,12 @@
+# Local embedded Dolt policy; Show Manager's identity stays in metadata.json.
+no-git-ops: true
+dolt:
+    local-only: true
+    auto-push: false
+export:
+    auto: false
+    git-add: false
+backup:
+    enabled: false
+sync:
+    remote: "git+https://github.com/milep/show-manager.git"
