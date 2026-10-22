@@ -65,6 +65,11 @@ The transient party queue is easier to search, edit, skip, clear, and replace in
 - SQLite state for YouTube data.
 - `systemd` production runtime.
 
+## Photoframe styling
+
+See [P200 photoframe styling](docs/photoframe-styling.md) for the device's
+browser limitations, CSS compatibility rules, and on-device visual checks.
+
 ## Hardware model
 
 - One host server runs the web app.
