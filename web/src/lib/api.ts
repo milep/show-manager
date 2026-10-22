@@ -1,5 +1,14 @@
 import type { AccessMode, ApiStatus, DraftShow, LibraryState, PippalotAddResponse, QrDisplayStatus, YoutubeQueueSnapshot, YoutubeSearchResponse, YoutubeSearchResult, YoutubeSearchSuggestionsResponse } from "../../../shared/show-schema";
 
+import { photoframeTimeSchema } from "../../../shared/show-schema";
+
+export async function fetchPhotoframeTime(signal: AbortSignal) {
+  return photoframeTimeSchema.parse(await expectJson<unknown>("/api/photoframe/time", {
+    signal,
+    cache: "no-store",
+  }));
+}
+
 export type ShowManagerSnapshot = {
   library: LibraryState;
   show: { draft: DraftShow; draftHash: string; isDirty: boolean };

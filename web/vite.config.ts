@@ -14,6 +14,13 @@ export default defineConfig({
   build: {
     outDir: path.resolve(import.meta.dirname, "../dist/web"),
     emptyOutDir: true,
+    target: "chrome106",
+    rollupOptions: {
+      input: {
+        main: path.resolve(import.meta.dirname, "index.html"),
+        photoframe: path.resolve(import.meta.dirname, "photoframe/index.html"),
+      },
+    },
   },
   server: {
     port: 5173,

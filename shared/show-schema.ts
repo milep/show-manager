@@ -58,6 +58,13 @@ export const qrDisplayStatusSchema = z.object({
   publicUrl: z.string().url().nullable(),
 });
 
+export const photoframeTimeSchema = z.object({
+  now: z.string().datetime(),
+  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/),
+});
+
+export type PhotoframeTime = z.infer<typeof photoframeTimeSchema>;
+
 export const accessModeSchema = z.object({
   access: z.enum(["public", "trusted"]),
 });

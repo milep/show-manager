@@ -14,6 +14,7 @@ import { createAuthApiRouter, createLoginRouter, requirePublicAuth } from "./rou
 import { createLibraryRouter } from "./routes/library.js";
 import { createShowRouter } from "./routes/show.js";
 import { createStatusRouter } from "./routes/status.js";
+import { createPhotoframeRouter } from "./routes/photoframe.js";
 import { createTvRouter } from "./routes/tv.js";
 import { createYoutubeQueueRouter } from "./routes/youtube-queue.js";
 import { YoutubeQueueScheduler } from "./services/youtube-queue-scheduler.js";
@@ -46,12 +47,16 @@ export function createApp(services: AppServices): Express {
   app.use(requirePublicAuth(services));
   app.use(createAuthApiRouter(services));
   app.use(createStatusRouter(services));
+  app.use(createPhotoframeRouter());
   app.use(createLibraryRouter(services));
   app.use(createShowRouter(services));
   app.use(createTvRouter(services));
   app.use(createYoutubeQueueRouter(services));
   app.use(createApplyRouter(services));
 
+  app.get(/^\/photoframe\/?$/, (_request, response) => {
+    response.set("Cache-Control", "no-store").sendFile(path.join(webDistDir, "photoframe/index.html"));
+  });
   app.use(express.static(webDistDir));
   app.get(/.*/, (_request, response) => {
     response.sendFile(path.join(webDistDir, "index.html"));
