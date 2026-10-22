@@ -65,6 +65,32 @@ export const photoframeTimeSchema = z.object({
 
 export type PhotoframeTime = z.infer<typeof photoframeTimeSchema>;
 
+export const photoframeBrightnessPercentSchema = z.number().int().min(10).max(100);
+const photoframeBridgeEnvelope = {
+  version: z.literal(1),
+  id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+};
+
+export const photoframeBrightnessRequestSchema = z.discriminatedUnion("type", [
+  z.object({ ...photoframeBridgeEnvelope, type: z.literal("getBrightness") }).strict(),
+  z.object({
+    ...photoframeBridgeEnvelope,
+    type: z.literal("setBrightness"),
+    percent: photoframeBrightnessPercentSchema,
+  }).strict(),
+]);
+
+export const photoframeBrightnessReplySchema = z.discriminatedUnion("type", [
+  z.object({
+    ...photoframeBridgeEnvelope,
+    type: z.literal("brightness"),
+    percent: photoframeBrightnessPercentSchema,
+  }).strict(),
+  z.object({ ...photoframeBridgeEnvelope, type: z.literal("error") }).strict(),
+]);
+
+export type PhotoframeBrightnessRequest = z.infer<typeof photoframeBrightnessRequestSchema>;
+
 export const accessModeSchema = z.object({
   access: z.enum(["public", "trusted"]),
 });

@@ -1,12 +1,65 @@
 import { startPhotoframeClock } from "./photoframe-clock";
+import { startPhotoframeBrightness } from "./photoframe-brightness";
 import "./photoframe.css";
 
 const clock = document.querySelector<HTMLTimeElement>("#host-time")!;
 const status = document.querySelector<HTMLElement>("#clock-status")!;
+const slider = document.querySelector<HTMLInputElement>("#brightness")!;
+const brightnessValue = document.querySelector<HTMLOutputElement>("#brightness-value")!;
+const brightnessStatus = document.querySelector<HTMLElement>("#brightness-status")!;
+let brightness: ReturnType<typeof startPhotoframeBrightness> | undefined;
 let stop: (() => void) | undefined;
+let brightnessPending = false;
+let pendingPercent = slider.value;
+
+// Disabling a focused range drops keyboard focus. Keep it focusable while a
+// write is pending, but block further edits until that write is acknowledged.
+slider.addEventListener("keydown", (event) => {
+  if (brightnessPending && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(event.key)) {
+    event.preventDefault();
+  }
+});
+slider.addEventListener("pointerdown", (event) => {
+  if (brightnessPending) event.preventDefault();
+});
+slider.addEventListener("input", () => {
+  if (brightnessPending) {
+    slider.value = pendingPercent;
+    return;
+  }
+  brightnessValue.textContent = `${slider.value}%`;
+});
+slider.addEventListener("change", () => {
+  if (brightnessPending) {
+    slider.value = pendingPercent;
+    return;
+  }
+  brightness?.setBrightness(Number(slider.value));
+});
 
 function start() {
   stop?.();
+  brightness?.stop();
+  // Native code must also reject iframe callers; this is only UI gating.
+  brightness = startPhotoframeBrightness(window.top === window ? window.ShowManagerFrame : undefined, (state) => {
+    brightnessPending = state.status === "applying";
+    slider.disabled = state.status !== "ready" && !brightnessPending;
+    slider.setAttribute("aria-disabled", String(state.status !== "ready"));
+    slider.setAttribute("aria-busy", String(brightnessPending));
+    if (state.percent !== null) slider.value = String(state.percent);
+    pendingPercent = slider.value;
+    brightnessValue.textContent = state.percent === null ? "—" : `${state.percent}%`;
+    const messages = {
+      unavailable: "Native brightness control unavailable",
+      connecting: "Connecting to native brightness control…",
+      ready: "Release the slider to apply brightness",
+      applying: "Applying brightness…",
+      failed: state.percent === null
+        ? "Native brightness control unavailable — reload or use app settings"
+        : "Native brightness control unavailable — last confirmed value shown; reload or use app settings",
+    };
+    brightnessStatus.textContent = messages[state.status];
+  });
   status.textContent = "Connecting to host…";
   stop = startPhotoframeClock((time) => {
     if (time) {
@@ -20,7 +73,10 @@ function start() {
 }
 
 start();
-window.addEventListener("pagehide", () => stop?.());
+window.addEventListener("pagehide", () => {
+  stop?.();
+  brightness?.stop();
+});
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) start();
 });

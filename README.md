@@ -68,11 +68,14 @@ The transient party queue is easier to search, edit, skip, clear, and replace in
 ## Photoframe kiosk
 
 Set the kiosk URL to `<trusted Show Manager base URL>/photoframe/`.
-The read-only demo shows “Show manager” and the host’s local time (24-hour),
+The demo shows “Show manager” and the host’s local time (24-hour),
 polled from `/api/photoframe/time` every second without reloading the page.
 Disconnected updates are labelled; the last received time stays visible.
 Use trusted/tailnet access: the time API is not available to public QR sessions.
 This page does not configure kiosk mode or change playback.
+Its brightness slider requires the native Android bridge; ordinary browsers show
+it as unavailable. See [Android integration](docs/photoframe-android.md) for the
+bridge contract and native security requirements.
 
 ## Photoframe styling
 

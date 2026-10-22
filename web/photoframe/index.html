@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'" />
     <title>Show manager — Photoframe</title>
   </head>
   <body class="frame-page">
@@ -11,6 +12,11 @@
       <p class="frame-label">Host time</p>
       <time id="host-time">--:--:--</time>
       <p id="clock-status" role="status">Connecting to host…</p>
+      <section class="frame-brightness" aria-labelledby="brightness-label">
+        <label id="brightness-label" for="brightness">Brightness <output id="brightness-value" for="brightness">—</output></label>
+        <input id="brightness" type="range" min="10" max="100" step="1" value="70" disabled aria-describedby="brightness-status" />
+        <p id="brightness-status" role="status">Native brightness control unavailable</p>
+      </section>
     </main>
     <script type="module" src="/src/photoframe.ts"></script>
   </body>
