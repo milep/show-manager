@@ -1,4 +1,4 @@
-# Android build tools
+# Photoframe Android app
 
 Run Android commands from the repository root:
 
@@ -26,6 +26,97 @@ env _JAVA_OPTIONS='-Djava.io.tmpdir=/tmp -Duser.home=/home/devops -XX:+UsePerfDa
 
 Those conflicting options must be discarded before Java starts. The check asserts
 the actual Gradle/JVM paths and filesystem, not just environment-variable strings.
+
+## Build and verify the debug APK
+
+```sh
+./scripts/android-gradle.sh :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:verifyDebugApk
+./scripts/android-gradle.sh :app:assembleDebugAndroidTest
+sha256sum android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+APK: `android/app/build/outputs/apk/debug/app-debug.apk` (generated, ignored).
+The app ID is `com.showmanager.photoframe`; launch component is
+`com.showmanager.photoframe/.MainActivity`. Minimum API is 23; compile/target API is 36.
+
+First launch opens native settings with the current Pi LAN URL prefilled. Open
+page saves the URL. A persistent Settings button and Android Back open settings;
+Exit app closes the normal launchable app. This is not device-owner kiosk mode.
+Brightness can also be changed in native settings when the network/page is unavailable.
+Only this window's brightness changes; leaving the app restores Android's normal
+window behavior. Fullscreen and keep-awake apply while this app is foreground.
+
+Native brightness messages are decoded as strict whole-input JSON (only the flat
+string/number protocol object is accepted), then validated for shape and bounds.
+Unknown fields, duplicate keys, unquoted literals and trailing garbage cannot
+reach brightness persistence.
+
+The app registers an exact-origin, main-frame-only brightness message handler
+when the installed WebView advertises `WEB_MESSAGE_LISTENER`. Without that
+feature the webpage shows native control unavailable; no unrestricted bridge fallback
+is used. Native settings still provide brightness recovery.
+
+Navigation is confined to the configured `/photoframe/` URL. Only its same-origin
+time API and flat static assets are fetched. The app's owned HTTP reader follows
+no redirects (including assets), bounds response size/time, keeps normal HTTPS
+certificate checks, supplies restrictive CSP and is cancelled on WebView replacement,
+failure or destruction. An independent watchdog disconnects requests at the
+8-second deadline, including trickling response headers. Platform resolver/cancellation
+behavior still needs physical validation; it is not a process-level hard kill.
+Failed pages are destroyed, not merely hidden, so their JavaScript cannot resume
+or re-admit stale callbacks. File/content URLs, cookies, embedded frames, downloads
+and arbitrary navigation are not supported. HTTP deliberately trusts the home LAN;
+it cannot protect against network-injected content.
+
+### Signing and updates
+
+The debug signing key is generated at
+`/mnt/HC_Volume_105934557/workspace/toolchains/android/android-user-home/debug.keystore`.
+Keep it private and retain it outside Git; deleting it changes future signing
+identity. `verifyDebugApk` runs the official SDK apksigner with minimum API 23 and
+reports signature schemes plus the public signer certificate fingerprint.
+
+Subsequent `adb install -r` updates require the same application ID and signing key;
+increment `versionCode` for released updates. Android 6 needs v1 signing. Moving
+from a debug key to a different release key normally requires uninstall/reinstall
+on this frame, losing app preferences. Choose and back up a private release key
+before long-term use; never commit keys or passwords. Debug APKs are for this
+sideloaded demo, not Play distribution.
+
+Installation/launch is a separate approved live operation. Copy the APK to the
+Pi and verify its checksum there first. From the Pi, target only the frame:
+
+```sh
+adb -s 192.168.68.129:5555 install -r /path/on/pi/app-debug.apk
+adb -s 192.168.68.129:5555 shell am start -n com.showmanager.photoframe/.MainActivity
+```
+
+Never restart shared ADB or operate the TV. Physical acceptance must check actual
+backlight, settings/exit, fullscreen, URL/brightness persistence, relaunch and
+network/TLS failure/retry on the P200's actual WebView. JVM tests and an APK build
+do not establish those device behaviors. Webpage deployment is also separate:
+the served page must include the brightness bridge UI for the webpage slider to work.
+
+### Device-only failure-lifecycle regression
+
+The SDK-framework instrumentation test uses only a loopback HTTP fixture. It
+checks that failure destroys/removes the WebView owner, cancels its HTTP reader
+and load timer, and ignores late page callbacks. It temporarily changes the
+wrapper's page URL and restores it in teardown; it does not change brightness.
+It must be executed only during approved frame validation, with the normal app
+installed, not as a build step. The test APK is
+`android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`.
+After copying and verifying both APKs on the Pi:
+
+```sh
+adb -s 192.168.68.129:5555 install -r /path/on/pi/app-debug-androidTest.apk
+adb -s 192.168.68.129:5555 shell am instrument -w \
+  -e class com.showmanager.photoframe.PageFailureTest \
+  com.showmanager.photoframe.test/android.test.InstrumentationTestRunner
+```
+
+Compiling this test does not establish that it passes on the device. No emulator
+or additional testing-library runtime is needed; it uses the API23 framework runner.
 
 ## Pinned tools
 

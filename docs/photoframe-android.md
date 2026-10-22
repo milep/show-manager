@@ -55,5 +55,8 @@ starts a new handshake.
 - Never bypass TLS errors or fall back to an unrestricted JavaScript interface.
 - A page-side bridge object check is usability only, not native authorization.
 
-The webpage bridge is not proof of Android integration or actual backlight
-adjustment. Accept those only after building the wrapper and checking the P200.
+Native implementation: `android/app/`. Its plain-Java policy/protocol/HTTP-reader
+checks run as Gradle unit tests; Activity/WebView integration and actual backlight
+adjustment require physical acceptance. See the Android README for APK signing,
+installation and the device checklist. Neither JVM tests nor a successful APK
+build establish behavior on the P200.

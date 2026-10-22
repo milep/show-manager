@@ -1,0 +1,39 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.showmanager.photoframe'
+    compileSdk 36
+    buildToolsVersion '35.0.0'
+
+    defaultConfig {
+        applicationId 'com.showmanager.photoframe'
+        minSdk 23
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0'
+        testInstrumentationRunner 'android.test.InstrumentationTestRunner'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.15.0'
+    testImplementation 'junit:junit:4.13.2'
+    // Framework instrumentation only: no additional test runtime to install.
+    androidTestCompileOnly files(System.getenv('ANDROID_HOME') + '/platforms/android-36/optional/android.test.base.jar',
+            System.getenv('ANDROID_HOME') + '/platforms/android-36/optional/android.test.runner.jar')
+}
+
+tasks.register('verifyDebugApk', JavaExec) {
+    dependsOn 'assembleDebug'
+    classpath = files(System.getenv('ANDROID_HOME') + '/build-tools/35.0.0/lib/apksigner.jar')
+    mainClass = 'com.android.apksigner.ApkSignerTool'
+    args 'verify', '--min-sdk-version', '23', '--verbose', '--print-certs',
+            layout.buildDirectory.file('outputs/apk/debug/app-debug.apk').get().asFile.absolutePath
+}
