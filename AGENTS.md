@@ -8,9 +8,31 @@
 - Production runtime uses `systemd`.
 
 ## Repo-root sessions
-- Treat `/home/devops/workspace/projects/show-manager` as the repo root.
-- Prefer repo-relative commands and file references.
+- Read `README.md` first, then only the docs relevant to the task.
+- The main checkout is `/mnt/HC_Volume_105934557/workspace/projects/show-manager`;
+  `/home/devops/workspace/projects/show-manager` resolves to the same directory.
+- Prefer repo-relative commands and file references. In an approved task worktree,
+  use its selected working directory rather than switching back to the main checkout.
+- Inspect Git status before editing and preserve unrelated changes.
+- Workbench chats share a checkout unless explicitly isolated. A new chat is not a worktree.
+- Prefer sequential edits in the shared checkout. For parallel coding, use Workbench's
+  native `workspace` lifecycle; worktrees do not isolate ports, data, devices, or permissions.
 - Keep work inside this repo unless a task explicitly spans the Raspberry Pi host or host service setup.
+
+## Engineering
+- Before non-trivial coding or review, read the advertised global
+  `software-engineering` skill. Report a missing skill instead of guessing its path.
+- Keep changes small and direct. Read the implementation, callers, and relevant tests
+  before structural edits; verify external APIs against installed versions.
+- Give mutable state, SQLite transactions, timers, subprocesses, and SSH readers one
+  clear owner. Close or cancel resources on success, failure, and shutdown.
+- Keep network waits outside SQLite transactions. Preserve queue order, saved media,
+  playback intent, and persisted pause unless the requested behavior changes them.
+- Validate untrusted data at boundaries. Make partial failures and uncertain effects
+  visible; do not hide failures behind fallbacks or automatically replay uncertain writes.
+- Stop and disconnect are not rollback. Path checks and worktrees are not a shell sandbox.
+- Keep docs short and current. Record useful contracts and procedures, not task,
+  validation, or deployment histories; Git holds source history.
 
 ## Coding Style (For Agents)
 - This is an app, not a reusable library.
@@ -27,7 +49,8 @@
 - Use classes only when existing service shape fits.
 - Keep modules small.
 - Keep dependencies minimal.
-- Use shadcn/ui for reusable UI primitives.
+- Use shadcn/ui for reusable UI primitives; read the project's advertised `shadcn`
+  skill for UI work. Do not substitute Workbench's daisyUI stack.
 - Avoid framework churn.
 - Avoid generic abstractions.
 - Avoid speculative helpers.
@@ -51,29 +74,74 @@
 - Avoid separate domain layers unless duplication demands them.
 
 ## Local Runtime & Commands
-- Install dependencies:
-  - `npm install`
-- Run tests:
-  - `npm run test`
-- Run type checks:
-  - `npm run check`
-- Build everything:
-  - `npm run build`
-- Run backend in development:
-  - `npm run dev:server`
-- Run frontend in development:
-  - `npm run dev:web`
-- Start built server:
-  - `npm run start`
+- Dependencies: inspect `package.json`, `package-lock.json`, and installed dependencies
+  before setup. Obtain approval for the concrete locked dependency set before installing;
+  use `npm ci` for that approved set. Do not install merely to read or edit docs.
+- Focused tests: `npm test -- test/NAME.test.ts`.
+- All tests: `npm test`.
+- Type checks: `npm run check` (`check:web` or `check:server` for one side).
+- Build: `npm run build` (`build:web` or `build:server` for one side).
+- Development: `npm run dev:server` and `npm run dev:web`.
+- Built server: `npm start`.
+- Server commands run real application code. Do not start them against household
+  data or occupied service ports as disposable test fixtures.
 
-## Agent Automation
-- After code changes, run:
-  - `npm run test`
-  - `npm run check`
-  - `npm run build`
-- Use narrower commands only for quick iteration.
-- Finish with full validation when practical.
-- Include a manual validation step when tests cannot cover runtime behavior.
+## Validation and Independent Review
+- Select focused checks for the changed behavior. Use the full suite and relevant
+  builds for cross-cutting, auth, storage, or process-ownership changes; do not repeat
+  equivalent checks merely for reassurance.
+- Documentation-only work needs diff review and `git diff --check`, not a build or restart.
+- Add a focused regression test for a confirmed bug when in scope.
+- Use manual validation only when useful and explicitly authorized for live devices;
+  distinguish synthetic coverage from actual browser/device acceptance.
+- Every coding task requires independent review after implementation and checks,
+  before completion, commit, or deployment. Passing tests and self-review do not replace it.
+- In Workbench, invoke `review_source` with profile `advanced`, a concise task/rules/checks
+  brief, and exact Git base plus every task-owned path. Omit head to review uncommitted
+  edits/new files; do not serialize the patch into a tool-less packet. `review_evidence`
+  is for self-contained non-repository evidence only.
+- Reconcile findings, fix confirmed in-scope bugs with regression coverage, and request
+  a linked corrected-source review when code changes. Check source drift and record
+  the review outcome. Unavailable/incomplete review leaves acceptance pending; do not
+  silently retry or substitute self-review. Honor an explicit user review opt-out.
+
+## Git and Delivery
+- The existing branch is `main`, not Workbench's `master`. Do not rename it or change
+  remotes, credentials, hooks, or global Git settings as part of routine work.
+- Commit completed task-owned changes in small focused commits after relevant checks
+  and required review, unless the user asks to leave them uncommitted.
+- Inspect the full diff and staged diff. Stage explicit paths or hunks; do not sweep
+  unrelated changes into a commit with `git add .`, `git add -A`, or `git commit -am`.
+- Never discard, reset, stash, rebase, or overwrite unrelated work automatically.
+  In a task worktree, review and commit there, then explicitly `integrate` and `finish`;
+  divergence requires reconciliation and renewed review, not a forced reset.
+- Keep credentials, local databases, uploads, generated assets, and runtime files out of Git.
+- A commit is not deployment. Pushes, service restarts, Pi apply/SSH/ADB operations,
+  live application/provider calls, and data maintenance need applicable task-specific
+  approval. This does not require separate approval for native review/helper model
+  execution already authorized by the task and shared workflow. Workbench's
+  self-deployment grant does not authorize Show Manager operations.
+- Report changed behavior, checks, review status, commit, and remaining limits briefly.
+
+## Native Helpers and Task Tracking
+- Keep scope, architecture, live operations, and final acceptance with the parent agent.
+  Small tasks need no delegation; do not build a supervisor framework or SDK session.
+- Use native `delegate` for a bounded foreground question or review. Use `subagent`
+  only when independent background work usefully overlaps the parent's work.
+- Give helpers a complete assignment: goal, relevant paths/contracts, allowed writes,
+  checks, and exclusions. Default to read-only tracing/review; coding requires explicit
+  write ownership and a non-overlapping isolated workspace. A conversation alone is not isolation.
+- Helper tests use synthetic providers and temporary data; no real credentials,
+  application/provider smoke calls, live SQLite, household playback, SSH/ADB,
+  installs, or service changes.
+- Await native handoffs; do not poll worker transcripts or use Beads as a dispatcher.
+  Ordinary parent Stop does not stop background workers. Explicitly stop/join owned
+  workers before integration or live activation; worker completion is not acceptance.
+- If using Beads, run `bd where` and verify this project's store, then `bd prime`,
+  `bd ready`, and `bd show ID` before claiming work. Reuse one task for bounded helpers.
+  Never inherit Workbench's store or initialize a missing store without approval.
+- Close a task only after parent acceptance and relevant checks; use `bd backup sync`
+  after mutation batches when a local backup is configured.
 
 ## Manual Pippalot Maintenance
 - Never schedule Pippalot synchronization.
@@ -91,13 +159,17 @@
 - Service restart is unnecessary.
 
 ## Testing
-- Prefer focused Vitest tests.
-- Use temporary data roots in tests.
-- Avoid network calls in unit tests.
-- Mock Raspberry Pi `ssh` and `scp` behavior.
+- Prefer focused Vitest tests of observable behavior and meaningful failure paths.
+- Use separate temporary data roots and SQLite fixtures, never the household store.
+- Use synthetic providers; mock network, paid model APIs, Raspberry Pi `ssh`/`scp`,
+  ADB, media tools, and device input rather than touching live services or playback.
 - Test route behavior with Supertest.
 - Test shared schema changes with route or service coverage.
-- Do not add browser E2E tooling without explicit need.
+- Each check owns cleanup: use teardown or `finally` to close databases, timers,
+  child processes, connections, and browser contexts before removing temporary data.
+  Inspect cleanup after interruptions and report failures.
+- Do not add browser E2E tooling without explicit need. Use the advertised
+  `web-interaction` skill for a one-off browser check with an isolated profile.
 
 ## Environment & Configuration
 - This runs on one host machine.
@@ -121,6 +193,9 @@
 - Keep generated data out of git.
 
 ## Deployment Runtime
+- Source edits and builds do not authorize deployment, a restart, or playback changes.
+  Use the existing scripts only for an explicitly approved operation; never run install
+  or restart commands as a routine validation step. Preserve configuration and live data.
 - Single host process runs under `systemd`.
 - Service name:
   - `show-manager`
