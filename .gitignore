@@ -6,9 +6,5 @@ dist/
 coverage/
 .vite/
 
-# Beads / Dolt files (added by bd init)
-.dolt/
-*.db
-.beads-credential-key
-.beads/proxieddb/
-*.gate.lock*
+# Native Beads workspace gate (local runtime lock)
+/.beads.gate.lock*

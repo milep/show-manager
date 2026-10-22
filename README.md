@@ -507,6 +507,11 @@ Repository tests use synthetic sysfs, event, SSH-process, and ADB fixtures only.
 They do not prove live hardware, permissions, clocks, transport teardown, or slideshow behavior.
 Repository validation does not deploy or restart any service; supervisor owns authorized live operations.
 
+## Task tracking
+
+Use the installed native `bd` CLI for Beads task tracking. See
+[Beads storage and backup](.beads/README.md) for this project's local-only store.
+
 ## Development
 
 ```bash

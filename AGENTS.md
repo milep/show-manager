@@ -137,7 +137,9 @@
 - Await native handoffs; do not poll worker transcripts or use Beads as a dispatcher.
   Ordinary parent Stop does not stop background workers. Explicitly stop/join owned
   workers before integration or live activation; worker completion is not acceptance.
-- If using Beads, run `bd where` and verify this project's store, then `bd prime`,
+- Use Beads for task tracking. See [.beads/README.md](.beads/README.md) for the `sm`
+  store, local-only policy and dedicated local backup.
+- Run `bd where` and verify this project's store, then `bd prime`,
   `bd ready`, and `bd show ID` before claiming work. Reuse one task for bounded helpers.
   Never inherit Workbench's store or initialize a missing store without approval.
 - Close a task only after parent acceptance and relevant checks; use `bd backup sync`

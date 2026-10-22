@@ -1,81 +1,37 @@
-# Beads - AI-Native Issue Tracking
+# Show Manager Beads storage
 
-Welcome to Beads! This repository uses **Beads** for issue tracking - a modern, AI-native tool designed to live directly in your codebase alongside your code.
+Use the installed native `bd` from this repository. The main checkout's `.beads/`
+is Show Manager's embedded Dolt store, with database/prefix `sm`. Native linked
+Git-worktree discovery uses the same store; do not initialize another backlog.
+Verify selection with `bd where` before task operations. There is no project
+launcher or dependency on the Workbench checkout.
 
-## What is Beads?
+Beads tracks remaining work, dependencies and status. Markdown holds design and
+constraints, not a second backlog. The shared Workbench runtime supplies the task
+workflow; the coordinator accepts and closes work, not helpers.
 
-Beads is issue tracking that lives in your repo, making it perfect for AI coding agents and developers who want their issues close to their code. No web UI required - everything works through the CLI and integrates seamlessly with git.
+Do not export `BEADS_DIR` globally or inherit another project's override. Missing
+or ambiguous stores require investigation and approval, not reinitialization or
+fallback to Workbench/WART.
 
-**Learn more:** [github.com/steveyegge/beads](https://github.com/steveyegge/beads)
+## Local policy and backup
 
-## Quick Start
+`config.yaml` disables Beads Git operations, remote sync/push, automatic exports,
+staging and automatic backups. Do not install hooks or change global Git settings.
+Native embedded Beads owns database locking; keep same-store operations sequential
+and inspect uncertain mutations before another action. Agent commits still follow
+[AGENTS.md](../AGENTS.md).
 
-### Essential Commands
+The configured native Dolt backup destination is
+`/home/devops/.local/state/workbench-beads/backups/show-manager`, separate from
+Workbench and WART. Run `bd backup sync` after mutation batches and inspect
+`bd backup status`. This preserves database state, history and working sets, not
+just issue JSONL exports. It does not back up `config.yaml` or `metadata.json`.
+Same-host copies do not protect against host/disk loss; off-host backup or remote
+sync needs separate approval. Restore into a fresh isolated store first, never
+over the live backlog as a routine check.
 
-```bash
-# Create new issues
-bd create "Add user authentication"
-
-# View all issues
-bd list
-
-# View issue details
-bd show <issue-id>
-
-# Update issue status
-bd update <issue-id> --claim
-bd update <issue-id> --status done
-
-# Sync with Dolt remote
-bd dolt push
-```
-
-### Working with Issues
-
-Issues in Beads are:
-- **Git-native**: Stored in Dolt database with version control and branching
-- **AI-friendly**: CLI-first design works perfectly with AI coding agents
-- **Branch-aware**: Issues can follow your branch workflow
-- **Sync-ready**: Uses Dolt remotes for backup and team sharing
-
-## Why Beads?
-
-✨ **AI-Native Design**
-- Built specifically for AI-assisted development workflows
-- CLI-first interface works seamlessly with AI coding agents
-- No context switching to web UIs
-
-🚀 **Developer Focused**
-- Issues live in your repo, right next to your code
-- Works offline, syncs when you push
-- Fast, lightweight, and stays out of your way
-
-🔧 **Git Integration**
-- Dolt-native sync via bd dolt push / bd dolt pull
-- Branch-aware issue tracking
-- Dolt-native three-way merge resolution
-
-## Get Started with Beads
-
-Try Beads in your own projects:
-
-```bash
-# Install Beads
-curl -sSL https://raw.githubusercontent.com/steveyegge/beads/main/scripts/install.sh | bash
-
-# Initialize in your repo
-bd init
-
-# Create your first issue
-bd create "Try out Beads"
-```
-
-## Learn More
-
-- **Documentation**: [github.com/steveyegge/beads/docs](https://github.com/steveyegge/beads/tree/main/docs)
-- **Quick Start Guide**: Run `bd quickstart`
-- **Examples**: [github.com/steveyegge/beads/examples](https://github.com/steveyegge/beads/tree/main/examples)
-
----
-
-*Beads: Issue tracking that moves at the speed of thought* ⚡
+Database files, runtime files, backup destination/sync receipts and optional
+`issues.jsonl` exports stay local and ignored by Git. Only configuration,
+metadata and documentation belong in Git. Do not copy another project's identity
+or backlog.

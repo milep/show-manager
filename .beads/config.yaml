@@ -8,5 +8,3 @@ export:
     git-add: false
 backup:
     enabled: false
-sync:
-    remote: "git+https://github.com/milep/show-manager.git"
