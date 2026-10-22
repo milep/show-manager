@@ -96,6 +96,7 @@ browser limitations, CSS compatibility rules, and on-device visual checks.
 - `server/` backend app
 - `shared/` zod schemas shared across backend and frontend
 - `test/` backend-focused tests
+- `android/` independent Gradle project; [user-local build setup](android/README.md)
 - `deploy/systemd/` service unit
 - `scripts/` install and ops helpers
 - `config-examples/` example env file

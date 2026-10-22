@@ -1,7 +1,8 @@
 # Photoframe Android integration
 
 The Android wrapper belongs in `android/` as an independent Gradle project in
-this repository. The browser page stays at `/photoframe/`; see
+this repository. See [Android build setup](../android/README.md) for pinned tools,
+non-system-disk locations and commands. The browser page stays at `/photoframe/`; see
 [LAN access](photoframe-lan.md) for the current trusted-LAN URL. That HTTP leg
 trusts the home LAN and is not protected against network-injected content.
 

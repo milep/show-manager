@@ -1,0 +1,131 @@
+# Android build tools
+
+Run Android commands from the repository root:
+
+```sh
+./scripts/android-gradle.sh --version
+./scripts/android-gradle.sh projects
+```
+
+Use this launcher rather than bare `gradle`/`gradlew`. It selects the approved
+user-local tools and puts **all** Java/Android homes, Gradle caches, downloads,
+temporary files and signing state on the mounted data volume. Project `.gradle/`
+and build outputs also stay in this repository on that volume. It clears inherited
+JVM-option variables that could override these locations. It does not change shell
+profiles, system Java defaults, packages, services or device state.
+
+Verify the effective JVM/storage configuration, including conflicting inherited
+options, with this focused regression check:
+
+```sh
+env _JAVA_OPTIONS='-Djava.io.tmpdir=/tmp -Duser.home=/home/devops -XX:+UsePerfData' \
+  JDK_JAVA_OPTIONS='-Djava.io.tmpdir=/tmp' JAVA_OPTS='-Duser.home=/home/devops' \
+  GRADLE_OPTS='-Dgradle.user.home=/tmp/gradle' \
+  ./scripts/android-gradle.sh -I "$PWD/android/test-toolchain.init.gradle" help
+```
+
+Those conflicting options must be discarded before Java starts. The check asserts
+the actual Gradle/JVM paths and filesystem, not just environment-variable strings.
+
+## Pinned tools
+
+Root: `/mnt/HC_Volume_105934557/workspace/toolchains/android` (not the system disk).
+
+| Component | Version/location below root |
+| --- | --- |
+| Eclipse Temurin JDK | `17.0.21+9`, `jdks/jdk-17.0.21+9` |
+| Official SDK command-line tools | `19.0`, `sdk/cmdline-tools/19.0` |
+| SDK platform | API `36`, standard revision `2`, `sdk/platforms/android-36` |
+| SDK build tools | `35.0.0`, `sdk/build-tools/35.0.0` |
+| Gradle | `8.13`, checksum-pinned wrapper distribution |
+| Android Gradle Plugin | `8.13.2` |
+
+No Android Studio, emulator, NDK or host ADB installation is needed to build.
+Application dependencies approved separately with this toolchain are AndroidX
+WebKit `1.15.0` (API 23-compatible) and JUnit `4.13.2`; do not substitute the latest
+WebKit release, whose minimum API can be newer than this frame.
+
+## Installation procedure
+
+Obtain approval for the exact archives/dependencies and SDK licence before running
+installation commands. Existing/partial installations must be inspected, not
+blindly overwritten. Keep downloads on the data volume too:
+
+```sh
+ROOT=/mnt/HC_Volume_105934557/workspace/toolchains/android
+mkdir -p "$ROOT" "$ROOT/downloads" "$ROOT/tmp" "$ROOT/home" "$ROOT/jdks" \
+  "$ROOT/sdk/cmdline-tools" "$ROOT/android-user-home" "$ROOT/gradle-user-home"
+[ "$(stat -c %d "$ROOT")" != "$(stat -c %d /)" ] || exit 1
+chmod 700 "$ROOT/home" "$ROOT/android-user-home" "$ROOT/gradle-user-home"
+
+curl -fL 'https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21%2B9/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21_9.tar.gz' \
+  -o "$ROOT/downloads/temurin-17.0.21+9-linux-x64.tar.gz"
+curl -fL https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip \
+  -o "$ROOT/downloads/commandlinetools-linux-13114758_latest.zip"
+curl -fL https://services.gradle.org/distributions/gradle-8.13-bin.zip \
+  -o "$ROOT/downloads/gradle-8.13-bin.zip"
+```
+
+Verify before extraction (`sha256sum --check`):
+
+```text
+8b9b611d917e3dfd8419d3566b5949226f69b052fed7e109c1368add1dfe8711  temurin-17.0.21+9-linux-x64.tar.gz
+7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee  commandlinetools-linux-13114758_latest.zip
+20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  gradle-8.13-bin.zip
+```
+
+The JDK hash comes from official Adoptium release metadata. The command-line tools
+archive was checked against Google's official SDK repository checksum and size;
+the SHA-256 above records those verified bytes. Gradle publishes distribution and
+wrapper-JAR SHA-256 values at `services.gradle.org/distributions/`.
+
+```sh
+tar -xzf "$ROOT/downloads/temurin-17.0.21+9-linux-x64.tar.gz" -C "$ROOT/jdks" --no-same-owner
+mkdir "$ROOT/tmp/cli19"
+unzip -q "$ROOT/downloads/commandlinetools-linux-13114758_latest.zip" -d "$ROOT/tmp/cli19"
+mv "$ROOT/tmp/cli19/cmdline-tools" "$ROOT/sdk/cmdline-tools/19.0"
+rmdir "$ROOT/tmp/cli19"
+unzip -q "$ROOT/downloads/gradle-8.13-bin.zip" -d "$ROOT"
+
+# Scope all setup JVMs, including sdkmanager and wrapper bootstrap.
+unset _JAVA_OPTIONS JDK_JAVA_OPTIONS JDK_JAVAC_OPTIONS JAVA_OPTS GRADLE_OPTS
+unset ANDROID_SDK_HOME ANDROID_PREFS_ROOT
+export JAVA_HOME="$ROOT/jdks/jdk-17.0.21+9"
+export ANDROID_HOME="$ROOT/sdk" ANDROID_USER_HOME="$ROOT/android-user-home"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+export GRADLE_USER_HOME="$ROOT/gradle-user-home" HOME="$ROOT/home" TMPDIR="$ROOT/tmp"
+export TMP="$TMPDIR" TEMP="$TMPDIR" XDG_CACHE_HOME="$ROOT/cache"
+export JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$TMPDIR -Duser.home=$HOME -XX:-UsePerfData"
+
+# This explicitly accepts the approved android-sdk-license for these packages.
+printf 'y\n' | "$ANDROID_HOME/cmdline-tools/19.0/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+  --channel=0 'platforms;android-36' 'build-tools;35.0.0'
+```
+
+Review [SDK terms](https://developer.android.com/studio/terms). Acceptance is
+recorded in `sdk/licenses/android-sdk-license` (licence hash
+`24333f8a63b6825ea9c5514f83c2829b004d1fee`); the installation receipt/log stays
+under the toolchain root, not in Git. Do not run a blanket SDK update or accept
+unrelated preview/emulator licences. Verify platform `Pkg.Revision=2` and build
+tools `Pkg.Revision=35.0.0` in their `source.properties` files after installation.
+
+Bootstrap the standard wrapper's runtime JAR from the verified Gradle distribution:
+
+```sh
+mkdir "$ROOT/wrapper-seed"
+printf 'rootProject.name = "wrapper-seed"\n' > "$ROOT/wrapper-seed/settings.gradle"
+"$ROOT/gradle-8.13/bin/gradle" --no-daemon --max-workers=2 -p "$ROOT/wrapper-seed" wrapper \
+  --gradle-version 8.13 --distribution-type bin \
+  --gradle-distribution-sha256-sum 20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78
+```
+
+The official generated `gradlew` script and wrapper properties are source-controlled.
+The launcher copies the wrapper JAR into its ignored runtime location when missing,
+then verifies SHA-256
+`81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f`
+before every execution. This is an external binary dependency, not reviewed source;
+its checksum matches Gradle's published `gradle-8.13-wrapper.jar.sha256`.
+
+Rollback is removal of these user-owned tools after builds stop; no system settings
+need restoring. Preserve signing keys before removing toolchain state. Build and
+install are separate operations; do not automatically install or launch an APK.

@@ -1,0 +1,32 @@
+import java.nio.file.Files
+
+gradle.projectsEvaluated {
+    def base = new File('/mnt/HC_Volume_105934557/workspace/toolchains/android').canonicalFile
+    def volume = Files.getFileStore(base.toPath())
+    assert volume != Files.getFileStore(new File('/').toPath())
+    def locations = [
+        javaHome: System.getProperty('java.home'),
+        javaTmp: System.getProperty('java.io.tmpdir'),
+        javaUserHome: System.getProperty('user.home'),
+        gradleHome: gradle.gradleUserHomeDir.path,
+        androidHome: System.getenv('ANDROID_HOME'),
+        androidSdkRoot: System.getenv('ANDROID_SDK_ROOT'),
+        androidUserHome: System.getenv('ANDROID_USER_HOME'),
+        home: System.getenv('HOME'),
+        tmp: System.getenv('TMPDIR'),
+        temp: System.getenv('TEMP'),
+        tmpAlias: System.getenv('TMP'),
+    ]
+    locations.each { name, value ->
+        def location = new File(value).canonicalFile
+        assert location.path.startsWith(base.path + '/') : "$name escaped toolchain root"
+        assert Files.getFileStore(location.toPath()) == volume : "$name is not on data volume"
+        println("CHECK $name=$location")
+    }
+    ['_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS', 'JDK_JAVAC_OPTIONS', 'JAVA_OPTS', 'GRADLE_OPTS',
+     'ANDROID_SDK_HOME', 'ANDROID_PREFS_ROOT'].each { name ->
+        assert System.getenv(name) == null : "Conflicting inherited $name was not cleared"
+    }
+    assert JavaVersion.current() == JavaVersion.VERSION_17
+    assert gradle.gradleVersion == '8.13'
+}
