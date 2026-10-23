@@ -91,6 +91,8 @@
   builds for cross-cutting, auth, storage, or process-ownership changes; do not repeat
   equivalent checks merely for reassurance.
 - Documentation-only work needs diff review and `git diff --check`, not a build or restart.
+- Image assets do not require independent review. Review functional code changes normally;
+  validate image format, size and rendering separately.
 - Add a focused regression test for a confirmed bug when in scope.
 - Use manual validation only when useful and explicitly authorized for live devices;
   distinguish synthetic coverage from actual browser/device acceptance.
