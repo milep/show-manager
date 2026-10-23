@@ -28,6 +28,26 @@ public class PagePolicyTest {
         }) assertFalse(String.valueOf(value), policy.allowsResource(value));
     }
 
+    @Test public void admitsOnlyExplicitDemoFragmentAndSelfHostedImages() {
+        PagePolicy demo = new PagePolicy(policy.origin + "/photoframe#demo");
+        assertEquals(policy.origin + "/photoframe/#demo", demo.pageUrl);
+        assertTrue(demo.isPage(demo.pageUrl));
+        assertTrue(demo.allowsResource(demo.pageUrl));
+        assertTrue(policy.allowsResource(policy.origin + "/assets/photoframe-test-Ab12.svg"));
+        assertTrue(policy.allowsResource(policy.origin + "/assets/replacement-Ab12.png"));
+        for (String value : new String[] {
+            policy.origin + "/photoframe/#other", policy.origin + "/photoframe/#%64emo",
+            policy.origin + "/assets/photo.svg#demo", policy.origin + "/api/photoframe/time#demo",
+            "https://elsewhere.invalid/assets/photo.svg", "data:image/svg+xml,test",
+        }) assertFalse(value, policy.allowsResource(value));
+        assertThrows(IllegalArgumentException.class, () -> new PagePolicy(policy.origin + "/photoframe/#other"));
+        assertTrue(PagePolicy.CONTENT_SECURITY_POLICY.contains("img-src 'self';"));
+        assertTrue(PagePolicy.CONTENT_SECURITY_POLICY.contains("script-src 'self';"));
+        assertTrue(PagePolicy.CONTENT_SECURITY_POLICY.contains("frame-src 'none';"));
+        assertFalse(PagePolicy.CONTENT_SECURITY_POLICY.contains("data:"));
+        assertFalse(PagePolicy.CONTENT_SECURITY_POLICY.contains("*"));
+    }
+
     @Test public void normalizesDefaultPortsButRejectsMalformedConfiguration() {
         PagePolicy secure = new PagePolicy("HTTPS://Frame.Example:443/photoframe");
         assertEquals("https://frame.example/photoframe/", secure.pageUrl);

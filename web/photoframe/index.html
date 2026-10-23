@@ -3,11 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'" />
     <title>Show manager — Photoframe</title>
   </head>
   <body class="frame-page">
-    <main>
+    <main id="frame-image" class="frame-image">
+      <img id="frame-picture" src="/src/assets/photoframe-test.svg?no-inline" alt="Mountain lake test image" />
+      <p id="image-error" role="alert" hidden>Image could not be loaded. Reload the page to try again.</p>
+    </main>
+    <main id="frame-demo" hidden>
       <h1>Show manager</h1>
       <p class="frame-label">Host time</p>
       <time id="host-time">--:--:--</time>

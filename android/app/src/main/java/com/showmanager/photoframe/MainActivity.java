@@ -111,7 +111,7 @@ public final class MainActivity extends Activity {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(24), dp(12), dp(24), 0);
-        panel.addView(text("Page URL (only /photoframe/). HTTP trusts everyone on the LAN; use HTTPS with a valid certificate where available.", 18));
+        panel.addView(text("Page URL: /photoframe/ for image, #demo for clock. HTTP trusts everyone on the LAN; use HTTPS with a valid certificate where available.", 18));
         EditText url = new EditText(this);
         url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         url.setSingleLine(true);
@@ -254,7 +254,7 @@ public final class MainActivity extends Activity {
                         Map<String, String> headers = new HashMap<>();
                         headers.put("Cache-Control", "no-store");
                         headers.put("X-Content-Type-Options", "nosniff");
-                        headers.put("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
+                        headers.put("Content-Security-Policy", PagePolicy.CONTENT_SECURITY_POLICY);
                         return new WebResourceResponse(mime, "UTF-8", 200, "OK", headers,
                                 new ByteArrayInputStream(response.body));
                     } catch (IOException error) {

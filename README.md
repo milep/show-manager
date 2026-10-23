@@ -68,8 +68,12 @@ The transient party queue is easier to search, edit, skip, clear, and replace in
 ## Photoframe kiosk
 
 Set the kiosk URL to `<trusted Show Manager base URL>/photoframe/`.
-The demo shows “Show manager” and the host’s local time (24-hour),
-polled from `/api/photoframe/time` every second without reloading the page.
+The default view shows a single bundled test image, fitted without cropping.
+Use `/photoframe/#demo` for “Show manager”, the host clock and brightness demo.
+Only demo mode polls `/api/photoframe/time`; image mode has no clock or controls.
+Replace the test asset referenced in `web/photoframe/index.html` when the real
+picture is ready (currently `web/src/assets/photoframe-test.svg`). Keep it as a
+bundled same-origin SVG/PNG asset, not an external URL or data URI.
 Disconnected updates are labelled; the last received time stays visible.
 Use trusted/tailnet access: the time API is not available to public QR sessions.
 This page does not configure kiosk mode or change playback.

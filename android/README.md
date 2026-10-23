@@ -40,8 +40,15 @@ The app ID is `com.showmanager.photoframe`; launch component is
 `com.showmanager.photoframe/.MainActivity`. Minimum API is 23; compile/target API is 36.
 
 First launch opens native settings with the current Pi LAN URL prefilled. Open
-page saves the URL. A persistent Settings button and Android Back open settings;
-Exit app closes the normal launchable app. This is not device-owner kiosk mode.
+page saves the URL. The base `/photoframe/` URL selects the temporary single-image
+view; append `#demo` for the clock/brightness demo. Only that exact fragment is
+allowed; queries, arbitrary fragments and other navigation paths remain blocked.
+The fragment stays local to the WebView, so the existing Pi gateway needs no change.
+Version 0.1.1+ is required for same-origin image loading; older wrapper CSP blocks
+images even if the webpage allows them.
+
+A persistent Settings button and Android Back open settings; Exit app closes the
+normal launchable app. This is not device-owner kiosk mode.
 Brightness can also be changed in native settings when the network/page is unavailable.
 Only this window's brightness changes; leaving the app restores Android's normal
 window behavior. Fullscreen and keep-awake apply while this app is foreground.
@@ -57,8 +64,9 @@ feature the webpage shows native control unavailable; no unrestricted bridge fal
 is used. Native settings still provide brightness recovery.
 
 Navigation is confined to the configured `/photoframe/` URL. Only its same-origin
-time API and flat static assets are fetched. The app's owned HTTP reader follows
-no redirects (including assets), bounds response size/time, keeps normal HTTPS
+time API and flat static assets (including the bundled image) are fetched. The
+app's owned HTTP reader follows no redirects (including assets), bounds response
+size/time, keeps normal HTTPS
 certificate checks, supplies restrictive CSP and is cancelled on WebView replacement,
 failure or destruction. An independent watchdog disconnects requests at the
 8-second deadline, including trickling response headers. Platform resolver/cancellation

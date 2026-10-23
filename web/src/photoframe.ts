@@ -2,6 +2,22 @@ import { startPhotoframeClock } from "./photoframe-clock";
 import { startPhotoframeBrightness } from "./photoframe-brightness";
 import "./photoframe.css";
 
+const imageView = document.querySelector<HTMLElement>("#frame-image")!;
+const demoView = document.querySelector<HTMLElement>("#frame-demo")!;
+const picture = document.querySelector<HTMLImageElement>("#frame-picture")!;
+const imageError = document.querySelector<HTMLElement>("#image-error")!;
+
+function imageFailed() {
+  picture.hidden = true;
+  imageError.hidden = false;
+}
+picture.addEventListener("error", imageFailed);
+picture.addEventListener("load", () => {
+  picture.hidden = false;
+  imageError.hidden = true;
+});
+if (picture.complete && picture.naturalWidth === 0) imageFailed();
+
 const clock = document.querySelector<HTMLTimeElement>("#host-time")!;
 const status = document.querySelector<HTMLElement>("#clock-status")!;
 const slider = document.querySelector<HTMLInputElement>("#brightness")!;
@@ -40,6 +56,10 @@ slider.addEventListener("change", () => {
 function start() {
   stop?.();
   brightness?.stop();
+  const demo = window.location.hash === "#demo";
+  imageView.hidden = demo;
+  demoView.hidden = !demo;
+  if (!demo) return;
   // Native code must also reject iframe callers; this is only UI gating.
   brightness = startPhotoframeBrightness(window.top === window ? window.ShowManagerFrame : undefined, (state) => {
     brightnessPending = state.status === "applying";
@@ -73,6 +93,7 @@ function start() {
 }
 
 start();
+window.addEventListener("hashchange", start);
 window.addEventListener("pagehide", () => {
   stop?.();
   brightness?.stop();
