@@ -530,6 +530,12 @@ Use the installed native `bd` CLI for Beads task tracking. See
 
 ## Development
 
+Stable Node.js `>=22.23.4 <23 || >=24.22.1 <25` is required. Normal npm
+installs, builds, starts and dev commands reject older patches, prereleases and
+other majors. Upgrade Node before retrying; do not use npm `--force`,
+`--ignore-scripts` or an engine-strict override to bypass the policy.
+Run `npm run test:node` for the dependency-free admission regression tests.
+
 ```bash
 npm install
 npm run test
