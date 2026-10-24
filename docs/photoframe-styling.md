@@ -1,5 +1,8 @@
 # P200 photoframe styling
 
+For the current cable-free page URL, Pi gateway configuration and recovery steps,
+see [Photoframe LAN access](photoframe-lan.md).
+
 ## Target device
 
 Observed on the USB-connected frame on 2026-10-22:
