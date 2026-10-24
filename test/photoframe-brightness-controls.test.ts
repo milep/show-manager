@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PhotoframeBrightnessState } from "../web/src/photoframe-brightness";
+import type { ImageState } from "../web/src/photoframe-image";
 
 const native = vi.hoisted(() => ({
   render: undefined as ((state: PhotoframeBrightnessState) => void) | undefined,
@@ -8,6 +9,9 @@ const native = vi.hoisted(() => ({
   start: vi.fn(),
   startClock: vi.fn(),
   stopClock: vi.fn(),
+  startImage: vi.fn(),
+  renderImage: undefined as ((state: ImageState) => void) | undefined,
+  stopImage: vi.fn(),
 }));
 vi.mock("../web/src/photoframe-brightness", () => ({
   startPhotoframeBrightness: (_bridge: unknown, render: (state: PhotoframeBrightnessState) => void) => {
@@ -18,6 +22,8 @@ vi.mock("../web/src/photoframe-brightness", () => ({
 }));
 vi.mock("../web/src/photoframe-clock", () => ({ startPhotoframeClock: () => { native.startClock(); return native.stopClock; } }));
 
+vi.mock("../web/src/photoframe-image", () => ({ startPhotoframeImage: (render: (state: ImageState) => void) => { native.renderImage = render; native.startImage(); return native.stopImage; } }));
+
 class ElementFixture extends EventTarget {
   disabled = true;
   value = "70";
@@ -25,6 +31,10 @@ class ElementFixture extends EventTarget {
   hidden = false;
   complete = false;
   naturalWidth = 0;
+  private source = "http://frame.test/assets/bundled.png";
+  srcWrites = 0;
+  get src() { return this.source; }
+  set src(value: string) { this.source = value; this.srcWrites++; }
   attributes = new Map<string, string>();
   setAttribute(name: string, value: string) { this.attributes.set(name, value); }
 }
@@ -36,7 +46,7 @@ async function mount(hash = "#demo", brokenImage = false) {
   const selectors = ["#host-time", "#clock-status", "#brightness", "#brightness-value", "#brightness-status", "#frame-image", "#frame-demo", "#frame-picture", "#image-error"];
   const elements = new Map(selectors.map((selector) => [selector, new ElementFixture()]));
   const window = new EventTarget();
-  const location = { hash };
+  const location = { hash, href: "http://frame.test/photoframe/" };
   elements.get("#image-error")!.hidden = true;
   elements.get("#frame-picture")!.complete = brokenImage;
   Object.assign(window, { top: window, location });
@@ -59,6 +69,7 @@ describe("photoframe view selection", () => {
     expect(elements.get("#frame-demo")!.hidden).toBe(true);
     expect(native.start).not.toHaveBeenCalled();
     expect(native.startClock).not.toHaveBeenCalled();
+    expect(native.startImage).toHaveBeenCalledOnce();
     window.dispatchEvent(new Event("pageshow"));
     expect(native.startClock).not.toHaveBeenCalled();
   });
@@ -71,6 +82,7 @@ describe("photoframe view selection", () => {
     expect(elements.get("#frame-demo")!.hidden).toBe(false);
     expect(native.start).toHaveBeenCalledOnce();
     expect(native.startClock).toHaveBeenCalledOnce();
+    expect(native.stopImage).toHaveBeenCalledOnce();
     location.hash = "";
     window.dispatchEvent(new Event("hashchange"));
     expect(native.stop).toHaveBeenCalledOnce();
@@ -78,6 +90,28 @@ describe("photoframe view selection", () => {
     expect(elements.get("#frame-image")!.hidden).toBe(false);
     expect(elements.get("#frame-demo")!.hidden).toBe(true);
     window.dispatchEvent(new Event("pagehide"));
+  });
+
+  it("changes the image URL only for a new revision and preserves the picture during offline reads", async () => {
+    const { elements } = await mount("");
+    const picture = elements.get("#frame-picture")!;
+    const error = elements.get("#image-error")!;
+    native.renderImage!({ status: "ready", version: null });
+    expect(picture.srcWrites).toBe(0);
+    const version = "a".repeat(64);
+    native.renderImage!({ status: "ready", version });
+    expect(picture.src).toBe(`http://frame.test/assets/photoframe-current-${version}.png`);
+    native.renderImage!({ status: "ready", version });
+    expect(picture.srcWrites).toBe(1);
+    native.renderImage!({ status: "offline" });
+    expect(picture.hidden).toBe(false);
+    expect(error.hidden).toBe(false);
+    expect(error.textContent).toContain("showing the last image");
+    picture.dispatchEvent(new Event("load"));
+    expect(error.hidden).toBe(false);
+    native.renderImage!({ status: "ready", version });
+    expect(error.hidden).toBe(true);
+    expect(picture.srcWrites).toBe(1);
   });
 
   it("keeps failed image loading visible, including errors before scripts initialized", async () => {

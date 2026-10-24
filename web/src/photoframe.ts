@@ -1,4 +1,5 @@
 import { startPhotoframeClock } from "./photoframe-clock";
+import { startPhotoframeImage } from "./photoframe-image";
 import { startPhotoframeBrightness } from "./photoframe-brightness";
 import "./photoframe.css";
 
@@ -6,15 +7,23 @@ const imageView = document.querySelector<HTMLElement>("#frame-image")!;
 const demoView = document.querySelector<HTMLElement>("#frame-demo")!;
 const picture = document.querySelector<HTMLImageElement>("#frame-picture")!;
 const imageError = document.querySelector<HTMLElement>("#image-error")!;
+const bundledPicture = picture.src;
 
+let imageUpdatesOffline = false;
+function renderImageStatus() {
+  imageError.textContent = picture.hidden
+    ? "Image could not be loaded. Reload the page to try again."
+    : "Image updates unavailable — showing the last image.";
+  imageError.hidden = !picture.hidden && !imageUpdatesOffline;
+}
 function imageFailed() {
   picture.hidden = true;
-  imageError.hidden = false;
+  renderImageStatus();
 }
 picture.addEventListener("error", imageFailed);
 picture.addEventListener("load", () => {
   picture.hidden = false;
-  imageError.hidden = true;
+  renderImageStatus();
 });
 if (picture.complete && picture.naturalWidth === 0) imageFailed();
 
@@ -59,7 +68,18 @@ function start() {
   const demo = window.location.hash === "#demo";
   imageView.hidden = demo;
   demoView.hidden = !demo;
-  if (!demo) return;
+  if (!demo) {
+    stop = startPhotoframeImage((state) => {
+      imageUpdatesOffline = state.status === "offline";
+      renderImageStatus();
+      if (state.status === "offline") return;
+      const url = state.version
+        ? new URL(`/assets/photoframe-current-${state.version}.png`, window.location.href).href
+        : bundledPicture;
+      if (picture.src !== url || (picture.complete && picture.naturalWidth === 0)) picture.src = url;
+    });
+    return;
+  }
   // Native code must also reject iframe callers; this is only UI gating.
   brightness = startPhotoframeBrightness(window.top === window ? window.ShowManagerFrame : undefined, (state) => {
     brightnessPending = state.status === "applying";

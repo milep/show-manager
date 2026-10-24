@@ -1,11 +1,19 @@
 import type { AccessMode, ApiStatus, DraftShow, LibraryState, PippalotAddResponse, QrDisplayStatus, YoutubeQueueSnapshot, YoutubeSearchResponse, YoutubeSearchResult, YoutubeSearchSuggestionsResponse } from "../../../shared/show-schema";
 
-import { photoframeTimeSchema } from "../../../shared/show-schema";
+import { photoframeImageUpdateSchema, photoframeTimeSchema } from "../../../shared/show-schema";
 
 export async function fetchPhotoframeTime(signal: AbortSignal) {
   return photoframeTimeSchema.parse(await expectJson<unknown>("/api/photoframe/time", {
     signal,
     cache: "no-store",
+  }));
+}
+
+export async function replacePhotoframeImage(file: File) {
+  const body = new FormData();
+  body.append("file", file);
+  return photoframeImageUpdateSchema.parse(await expectJson<unknown>("/api/photoframe/image", {
+    method: "POST", body,
   }));
 }
 

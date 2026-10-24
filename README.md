@@ -68,12 +68,20 @@ The transient party queue is easier to search, edit, skip, clear, and replace in
 ## Photoframe kiosk
 
 Set the kiosk URL to `<trusted Show Manager base URL>/photoframe/`.
-The default view shows a single bundled image, fitted without cropping.
+The default view shows one image, fitted without cropping. Use the **Photoframe
+image** picker in Show Manager to replace it (trusted access only). PNG/JPEG
+uploads up to 10 MiB are decoded with the existing ffmpeg, fitted within 1280×800
+and atomically replace `<data-root>/state/photoframe.png`. No media-library entries,
+old uploads or image history are kept. Before the first upload, the bundled
+`web/src/assets/photoframe.png` remains the default.
+
+Image mode reads revision metadata from `/api/photoframe/time` every five seconds.
+It downloads image bytes only when the revision changes, using flat PNG aliases
+that always serve the one current file (not historical versions). Offline reads
+keep the last image visible if a metadata check fails. If the image download itself
+fails, use the wrapper’s existing **Retry** control. This temporary feature needs
+no APK or Pi gateway update.
 Use `/photoframe/#demo` for “Show manager”, the host clock and brightness demo.
-Only demo mode polls `/api/photoframe/time`; image mode has no clock or controls.
-The supplied picture is `web/src/assets/photoframe.png`, referenced in
-`web/photoframe/index.html`. Keep replacements as bundled same-origin SVG/PNG
-assets below 5 MiB, not external URLs or data URIs.
 Disconnected updates are labelled; the last received time stays visible.
 Use trusted/tailnet access: the time API is not available to public QR sessions.
 This page does not configure kiosk mode or change playback.

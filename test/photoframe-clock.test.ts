@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchPhotoframeTime } from "../web/src/lib/api";
 import { startPhotoframeClock } from "../web/src/photoframe-clock";
 
-const first = { now: "2026-10-22T12:00:01.000Z", time: "15:00:01" };
-const second = { now: "2026-10-22T12:00:02.000Z", time: "15:00:02" };
+const first = { imageVersion: null, now: "2026-10-22T12:00:01.000Z", time: "15:00:01" };
+const second = { imageVersion: null, now: "2026-10-22T12:00:02.000Z", time: "15:00:02" };
 let stop: (() => void) | undefined;
 
 beforeEach(() => vi.useFakeTimers());

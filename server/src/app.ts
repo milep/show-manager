@@ -15,6 +15,7 @@ import { createLibraryRouter } from "./routes/library.js";
 import { createShowRouter } from "./routes/show.js";
 import { createStatusRouter } from "./routes/status.js";
 import { createPhotoframeRouter } from "./routes/photoframe.js";
+import { PhotoframeImageStore } from "./services/photoframe-image-store.js";
 import { createTvRouter } from "./routes/tv.js";
 import { createYoutubeQueueRouter } from "./routes/youtube-queue.js";
 import { YoutubeQueueScheduler } from "./services/youtube-queue-scheduler.js";
@@ -35,11 +36,14 @@ export type AppServices = {
   youtubeTitleService: YoutubeTitleService;
   youtubeSearchService: YoutubeSearchService;
   authService: AuthService;
+  photoframeImage: PhotoframeImageStore;
   runtime: { applyInProgress: boolean };
 };
 
 export function createApp(services: AppServices): Express {
   const app = express();
+  // Caddy is a loopback peer. Never trust scheme headers from arbitrary clients.
+  app.set("trust proxy", "loopback");
   const webDistDir = path.resolve(import.meta.dirname, "../../../dist/web");
 
   app.use(express.json({ limit: "5mb" }));
@@ -47,7 +51,7 @@ export function createApp(services: AppServices): Express {
   app.use(requirePublicAuth(services));
   app.use(createAuthApiRouter(services));
   app.use(createStatusRouter(services));
-  app.use(createPhotoframeRouter());
+  app.use(createPhotoframeRouter(services));
   app.use(createLibraryRouter(services));
   app.use(createShowRouter(services));
   app.use(createTvRouter(services));
@@ -89,6 +93,7 @@ export function createAppServices(config: ShowManagerConfig, paths: DataRootPath
     youtubeTitleService: new YoutubeTitleService(youtubeStore),
     youtubeSearchService: new YoutubeSearchService(undefined, youtubeDataApiClient, youtubeStore),
     authService: new AuthService(config, paths),
+    photoframeImage: new PhotoframeImageStore(paths),
     runtime: { applyInProgress: false },
   };
 }

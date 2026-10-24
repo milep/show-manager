@@ -58,7 +58,12 @@ export const qrDisplayStatusSchema = z.object({
   publicUrl: z.string().url().nullable(),
 });
 
+export const MAX_PHOTOFRAME_UPLOAD_BYTES = 10 * 1024 * 1024;
+const photoframeImageVersionSchema = z.string().regex(/^[a-f0-9]{64}$/);
+export const photoframeImageUpdateSchema = z.object({ imageVersion: photoframeImageVersionSchema });
+
 export const photoframeTimeSchema = z.object({
+  imageVersion: photoframeImageVersionSchema.nullable(),
   now: z.string().datetime(),
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/),
 });

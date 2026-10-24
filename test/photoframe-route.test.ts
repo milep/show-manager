@@ -31,7 +31,7 @@ describe("photoframe time route", () => {
     expect(first.status).toBe(200);
     expect(first.headers["cache-control"]).toBe("no-store");
     expect(photoframeTimeSchema.parse(first.body)).toEqual({
-      now: now.toISOString(), time: "13:04:05",
+      now: now.toISOString(), time: "13:04:05", imageVersion: null,
     });
 
     vi.setSystemTime(new Date(now.getTime() + 1000));
