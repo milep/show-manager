@@ -74,6 +74,13 @@
 - Avoid separate domain layers unless duplication demands them.
 
 ## Local Runtime & Commands
+- `mise.toml` is the exact Node pin. Run noninteractive npm/node commands from the
+  repo root with `mise exec --` (`"$HOME/.local/bin/mise"` if absent from `PATH`),
+  or activate mise for interactive commands. See README's Development section.
+  Check `mise where node` first and stop if missing: disabling auto-install alone
+  still allows PATH fallback. Runtime/dependency installs still need approval;
+  do not change shared host links or the live service as a workaround. Android
+  retains its volume-local wrapper.
 - Dependencies: inspect `package.json`, `package-lock.json`, and installed dependencies
   before setup. Obtain approval for the concrete locked dependency set before installing;
   use `npm ci` for that approved set. Do not install merely to read or edit docs.

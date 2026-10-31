@@ -530,6 +530,23 @@ Use the installed native `bd` CLI for Beads task tracking. See
 
 ## Development
 
+Use [mise](https://mise.jdx.dev/) with the exact Node pin in `mise.toml`.
+From the repository root, prefix noninteractive npm/node commands with
+`mise exec --`; if mise is not on `PATH`, use `"$HOME/.local/bin/mise" exec --`.
+An activated mise shell can run the unprefixed commands elsewhere in this guide.
+On a new machine, inspect the config and explicitly run `mise install` only after
+runtime-install approval. Install the approved locked npm dependencies separately.
+Change `mise.toml`, not shared host symlinks, when preparing a runtime update.
+Before commands, check `mise where node` and stop if the pinned runtime is missing.
+`MISE_AUTO_INSTALL=0` blocks downloads, not PATH fallback; unattended commands
+must chain that preflight with `&&` before invoking `mise exec --`.
+The Android JDK/SDK remain managed by the volume-local
+[Android wrapper](android/README.md), not this Node pin.
+
+The existing systemd unit and install/restart scripts are not switched to mise by
+this source setup. Changing them and restarting the live household service needs
+separate reviewed operational work; a pin change alone does not update its process.
+
 Stable Node.js `>=22.23.4 <23 || >=24.22.1 <25` is required. Normal npm
 installs, builds, starts and dev commands reject older patches, prereleases and
 other majors. Upgrade Node before retrying; do not use npm `--force`,
@@ -537,12 +554,13 @@ other majors. Upgrade Node before retrying; do not use npm `--force`,
 Run `npm run test:node` for the dependency-free admission regression tests.
 
 ```bash
-npm install
-npm run test
-npm run check
-npm run build
-npm run dev:server
-npm run dev:web
+mise where node >/dev/null && MISE_AUTO_INSTALL=0 mise exec -- node --version
+mise exec -- npm ci                 # only for the approved locked dependency set
+mise exec -- npm run test
+mise exec -- npm run check
+mise exec -- npm run build
+mise exec -- npm run dev:server     # only with live-start authorization
+mise exec -- npm run dev:web
 ```
 
 ## VPS service install
