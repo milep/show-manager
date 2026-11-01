@@ -22,17 +22,25 @@ cache, temporary files and signing state; this Node wrapper does not change them
 
 ## Service boundary
 
-The repository unit requires the volume mount and starts through `with-node.sh`.
+The installed household unit requires the volume mount and starts through
+`with-node.sh`, matching the repository unit.
 Startup does not invoke npm, download tools or install dependencies. User/group,
 boot enablement, restart policy and shutdown timeout are unchanged. The install
 script uses the same wrapper for locked dependencies/builds and requires separate
 approval for that dependency set and its live install/restart.
 
-Source edits do not update the installed unit or running process. Activate only
-in an approved maintenance window; verify the intended systemd process/control
-group and make a fresh bounded read-only request to the direct local status
-endpoint, bypassing proxies. No playback, SSH or ADB checks are needed for this
-runtime-only operation.
+Future source edits do not update the installed unit or running process. Activate
+changes only in an approved maintenance window; verify the intended systemd
+process/control group and make a fresh bounded read-only request to
+`http://127.0.0.1:4791/status`, bypassing proxies. Use `/status`, not `/api/status`:
+the latter queries the Pi over SSH. No playback, SSH or ADB checks are needed
+for this runtime-only operation.
+
+The previous unit is retained at
+`/mnt/HC_Volume_105934557/workspace/runtimes/rollback/show-manager-service/show-manager.service`.
+For an approved rollback, restore that file to
+`/etc/systemd/system/show-manager.service`, reload systemd, restart only
+`show-manager.service`, and repeat the direct health/ownership checks.
 
 Shared mise metadata and the registered Node binary have **not** moved: the
 current registration resolves to `/opt/node-v24.22.2`. Coordinate their relocation

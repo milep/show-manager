@@ -276,7 +276,7 @@
   - `deploy/systemd/show-manager.service`
 - Repository runtime entrypoint:
   - `scripts/with-node.sh node dist/server/src/main.js`
-  - The installed unit is unchanged until a separately authorized activation.
+  - The installed unit uses this wrapper; future unit changes need separate activation.
 - Install or update service:
   - `./scripts/install-systemd-dev.sh`
 - Restart service:

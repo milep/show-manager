@@ -539,13 +539,13 @@ sets the volume-backed npm cache, and never installs tools or falls back to PATH
 Runtime/dependency installs still require approval for the concrete set. Change
 `mise.toml`, not shared host symlinks, when preparing a runtime update.
 See [dependency storage](docs/dependency-storage.md) for commands and safeguards,
-and the [remaining placement work](plans/dependency-storage.md) for shared mise
-relocation and separately authorized service activation. The Android JDK/SDK
+and the [remaining placement work](plans/dependency-storage.md) for coordinated
+shared mise relocation. The Android JDK/SDK
 remain managed by the volume-local [Android wrapper](android/README.md).
 
-The repository service unit and installer use the guarded runtime wrapper.
-They are not activated merely by editing source: installing the unit/restarting
-the live household service needs separate approval. A pin change alone does not
+The installed service unit and repository installer use the guarded runtime wrapper.
+Future source edits do not activate changes: installing a new unit/restarting
+the live household service still needs approval. A pin change alone does not
 update its process.
 
 Stable Node.js `>=22.23.4 <23 || >=24.22.1 <25` is required. Normal npm
