@@ -89,6 +89,8 @@ Its brightness slider requires the native Android bridge; ordinary browsers show
 it as unavailable. See [Android integration](docs/photoframe-android.md) for the
 bridge contract and native security requirements.
 
+Daily display hours and pause/recovery commands: [P200 schedule](docs/photoframe-schedule.md).
+
 ## Photoframe styling
 
 See [P200 photoframe styling](docs/photoframe-styling.md) for the device's
