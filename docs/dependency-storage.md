@@ -42,8 +42,9 @@ For an approved rollback, restore that file to
 `/etc/systemd/system/show-manager.service`, reload systemd, restart only
 `show-manager.service`, and repeat the direct health/ownership checks.
 
-Shared mise metadata and the registered Node binary have **not** moved: the
-current registration resolves to `/opt/node-v24.22.2`. Coordinate their relocation
-with all consumers through the shared host plan, retaining compatibility or
-updating every consumer together. Do not delete old caches or runtime copies as
-part of routine project work. See [remaining work](../plans/dependency-storage.md).
+The registered Node binary is volume-backed: the stable `/opt/node-v24.22.2`
+path resolves to `/mnt/HC_Volume_105934557/system-toolchains/node/24.22.2`, outside
+the user-owned workspace. Shared mise/npm caches are also volume-backed through
+their documented paths. The exact pin and compatibility paths are unchanged.
+Do not delete retained caches/runtime copies as routine project work; shared
+placement and recovery are in the [host reference](../../server-management/SYSTEM.md#shared-installed-runtime-storage).

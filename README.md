@@ -538,9 +538,8 @@ The wrapper requires the expected mounted data volume and installed exact runtim
 sets the volume-backed npm cache, and never installs tools or falls back to PATH.
 Runtime/dependency installs still require approval for the concrete set. Change
 `mise.toml`, not shared host symlinks, when preparing a runtime update.
-See [dependency storage](docs/dependency-storage.md) for commands and safeguards,
-and the [remaining placement work](plans/dependency-storage.md) for coordinated
-shared mise relocation. The Android JDK/SDK
+See [dependency storage](docs/dependency-storage.md) for commands, safeguards
+and shared volume-backed Node/cache placement. The Android JDK/SDK
 remain managed by the volume-local [Android wrapper](android/README.md).
 
 The installed service unit and repository installer use the guarded runtime wrapper.
