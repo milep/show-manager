@@ -532,6 +532,9 @@ Use the installed native `bd` CLI for Beads task tracking. See
 
 ## Development
 
+See the [dependency placement plan](plans/dependency-storage.md) for pending
+volume-backed cache/runtime configuration; no migration is implemented by the plan.
+
 Use [mise](https://mise.jdx.dev/) with the exact Node pin in `mise.toml`.
 From the repository root, prefix noninteractive npm/node commands with
 `mise exec --`; if mise is not on `PATH`, use `"$HOME/.local/bin/mise" exec --`.
