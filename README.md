@@ -532,25 +532,21 @@ Use the installed native `bd` CLI for Beads task tracking. See
 
 ## Development
 
-See the [dependency placement plan](plans/dependency-storage.md) for pending
-volume-backed cache/runtime configuration; no migration is implemented by the plan.
+Use the exact [mise](https://mise.jdx.dev/) Node pin in `mise.toml` through
+`./scripts/with-node.sh node …` or `./scripts/with-node.sh npm …`.
+The wrapper requires the expected mounted data volume and installed exact runtime,
+sets the volume-backed npm cache, and never installs tools or falls back to PATH.
+Runtime/dependency installs still require approval for the concrete set. Change
+`mise.toml`, not shared host symlinks, when preparing a runtime update.
+See [dependency storage](docs/dependency-storage.md) for commands and safeguards,
+and the [remaining placement work](plans/dependency-storage.md) for shared mise
+relocation and separately authorized service activation. The Android JDK/SDK
+remain managed by the volume-local [Android wrapper](android/README.md).
 
-Use [mise](https://mise.jdx.dev/) with the exact Node pin in `mise.toml`.
-From the repository root, prefix noninteractive npm/node commands with
-`mise exec --`; if mise is not on `PATH`, use `"$HOME/.local/bin/mise" exec --`.
-An activated mise shell can run the unprefixed commands elsewhere in this guide.
-On a new machine, inspect the config and explicitly run `mise install` only after
-runtime-install approval. Install the approved locked npm dependencies separately.
-Change `mise.toml`, not shared host symlinks, when preparing a runtime update.
-Before commands, check `mise where node` and stop if the pinned runtime is missing.
-`MISE_AUTO_INSTALL=0` blocks downloads, not PATH fallback; unattended commands
-must chain that preflight with `&&` before invoking `mise exec --`.
-The Android JDK/SDK remain managed by the volume-local
-[Android wrapper](android/README.md), not this Node pin.
-
-The existing systemd unit and install/restart scripts are not switched to mise by
-this source setup. Changing them and restarting the live household service needs
-separate reviewed operational work; a pin change alone does not update its process.
+The repository service unit and installer use the guarded runtime wrapper.
+They are not activated merely by editing source: installing the unit/restarting
+the live household service needs separate approval. A pin change alone does not
+update its process.
 
 Stable Node.js `>=22.23.4 <23 || >=24.22.1 <25` is required. Normal npm
 installs, builds, starts and dev commands reject older patches, prereleases and
@@ -559,13 +555,13 @@ other majors. Upgrade Node before retrying; do not use npm `--force`,
 Run `npm run test:node` for the dependency-free admission regression tests.
 
 ```bash
-mise where node >/dev/null && MISE_AUTO_INSTALL=0 mise exec -- node --version
-mise exec -- npm ci                 # only for the approved locked dependency set
-mise exec -- npm run test
-mise exec -- npm run check
-mise exec -- npm run build
-mise exec -- npm run dev:server     # only with live-start authorization
-mise exec -- npm run dev:web
+./scripts/with-node.sh node --version
+./scripts/with-node.sh npm ci                 # only for the approved locked dependency set
+./scripts/with-node.sh npm run test           # isolated checkout: some tests rebuild dist
+./scripts/with-node.sh npm run check
+./scripts/with-node.sh npm run build          # not over live dist as a disposable check
+./scripts/with-node.sh npm run dev:server     # only with live-start authorization
+./scripts/with-node.sh npm run dev:web
 ```
 
 ## VPS service install

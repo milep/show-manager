@@ -1,0 +1,41 @@
+# Dependency storage and Node commands
+
+Use `./scripts/with-node.sh node …` or `./scripts/with-node.sh npm …` from this
+checkout for development, tests, builds and approved dependency installation.
+The wrapper selects the exact `mise.toml` pin from the existing user's installed
+mise runtimes. It verifies the executable's version and never installs a runtime,
+loads mise hooks or falls back to a different Node on PATH.
+
+Before running either command, it requires the data volume mounted at
+`/mnt/HC_Volume_105934557`, UUID `a0064c9a-56c2-48f2-8485-173347749e77`.
+It runs as `devops` and points npm's cache/logs at `workspace/cache/npm` on that
+volume, overriding inherited cache paths without replacing `.npmrc`, user
+configuration or authentication. Do not run it with sudo or mix root's cache into
+this directory. Existing privileged maintenance commands retain their own rules.
+
+Source, `node_modules` and `dist` already live on the volume. Keep dependencies
+project-local; install only the approved `package-lock.json` set with the wrapper's
+`npm ci`. Do not run install/build checks over the served household instance.
+Use an isolated source checkout with its own build output and temporary data.
+The existing Android wrapper continues to own its volume-local JDK/SDK, Gradle
+cache, temporary files and signing state; this Node wrapper does not change them.
+
+## Service boundary
+
+The repository unit requires the volume mount and starts through `with-node.sh`.
+Startup does not invoke npm, download tools or install dependencies. User/group,
+boot enablement, restart policy and shutdown timeout are unchanged. The install
+script uses the same wrapper for locked dependencies/builds and requires separate
+approval for that dependency set and its live install/restart.
+
+Source edits do not update the installed unit or running process. Activate only
+in an approved maintenance window; verify the intended systemd process/control
+group and make a fresh bounded read-only request to the direct local status
+endpoint, bypassing proxies. No playback, SSH or ADB checks are needed for this
+runtime-only operation.
+
+Shared mise metadata and the registered Node binary have **not** moved: the
+current registration resolves to `/opt/node-v24.22.2`. Coordinate their relocation
+with all consumers through the shared host plan, retaining compatibility or
+updating every consumer together. Do not delete old caches or runtime copies as
+part of routine project work. See [remaining work](../plans/dependency-storage.md).

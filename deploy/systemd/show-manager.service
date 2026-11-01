@@ -2,6 +2,8 @@
 Description=show-manager display controller
 After=network-online.target
 Wants=network-online.target
+RequiresMountsFor=/mnt/HC_Volume_105934557
+AssertPathIsMountPoint=/mnt/HC_Volume_105934557
 
 [Service]
 Type=simple
@@ -11,7 +13,7 @@ WorkingDirectory=/home/devops/workspace/projects/show-manager
 Environment=HOME=/home/devops
 EnvironmentFile=/home/devops/config/dev/show-manager.env
 EnvironmentFile=-/home/devops/secrets/dev/show-manager.secrets.env
-ExecStart=/usr/local/bin/node /home/devops/workspace/projects/show-manager/dist/server/src/main.js
+ExecStart=/home/devops/workspace/projects/show-manager/scripts/with-node.sh node /home/devops/workspace/projects/show-manager/dist/server/src/main.js
 Restart=always
 RestartSec=3
 TimeoutStopSec=20

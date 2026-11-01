@@ -12,11 +12,12 @@ if [[ ! -f "${DEV_ENV}" ]]; then
 fi
 
 cd "${REPO_DIR}"
-npm install
-npm run build
+# Run only after approval for package-lock.json and this live install/restart.
+"${REPO_DIR}/scripts/with-node.sh" npm ci
+"${REPO_DIR}/scripts/with-node.sh" npm run build
 sudo cp "${UNIT_SRC}" "${UNIT_DST}"
 sudo systemctl daemon-reload
 sudo systemctl enable --now show-manager
 sudo systemctl restart show-manager
 sudo systemctl status show-manager --no-pager
-curl -fsS "http://$(grep '^SHOW_MANAGER_HOST=' "${DEV_ENV}" | cut -d= -f2):$(grep '^SHOW_MANAGER_PORT=' "${DEV_ENV}" | cut -d= -f2)/status"
+curl --noproxy '*' --connect-timeout 2 --max-time 5 -fsS "http://$(grep '^SHOW_MANAGER_HOST=' "${DEV_ENV}" | cut -d= -f2):$(grep '^SHOW_MANAGER_PORT=' "${DEV_ENV}" | cut -d= -f2)/status"

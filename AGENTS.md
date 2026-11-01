@@ -87,13 +87,14 @@
 - Avoid separate domain layers unless duplication demands them.
 
 ## Local Runtime & Commands
-- `mise.toml` is the exact Node pin. Run noninteractive npm/node commands from the
-  repo root with `mise exec --` (`"$HOME/.local/bin/mise"` if absent from `PATH`),
-  or activate mise for interactive commands. See README's Development section.
-  Check `mise where node` first and stop if missing: disabling auto-install alone
-  still allows PATH fallback. Runtime/dependency installs still need approval;
-  do not change shared host links or the live service as a workaround. Android
-  retains its volume-local wrapper.
+- `mise.toml` is the exact Node pin. Run development/test/build npm/node commands
+  through `./scripts/with-node.sh npm …` or `./scripts/with-node.sh node …`.
+  The wrapper requires the mounted data volume, verifies the installed pin, sets
+  the volume npm cache, and forbids runtime installs/PATH fallback. See
+  [dependency storage](docs/dependency-storage.md). Runtime/dependency setup still
+  needs approval; do not change shared host links or the live service as a workaround.
+  Existing privileged maintenance commands and the Android volume-local wrapper
+  retain their own permissions and procedures.
 - Dependencies: inspect `package.json`, `package-lock.json`, and installed dependencies
   before setup. Obtain approval for the concrete locked dependency set before installing;
   use `npm ci` for that approved set. Do not install merely to read or edit docs.
@@ -273,8 +274,9 @@
   - `show-manager`
 - Service unit:
   - `deploy/systemd/show-manager.service`
-- Runtime entrypoint:
-  - `node dist/server/src/main.js`
+- Repository runtime entrypoint:
+  - `scripts/with-node.sh node dist/server/src/main.js`
+  - The installed unit is unchanged until a separately authorized activation.
 - Install or update service:
   - `./scripts/install-systemd-dev.sh`
 - Restart service:

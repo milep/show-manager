@@ -1,29 +1,18 @@
-# Dependency placement on the data volume
+# Remaining dependency placement work
 
-Planning only; no household-service restart, media move or device operation.
-Follow the [shared host plan](../../server-management/plans/dependency-storage.md).
+Project commands and the repository service/installer now use the guarded
+[Node wrapper](../docs/dependency-storage.md), including the volume-backed npm
+cache. This does not migrate shared runtimes or activate the service unit.
 
-## Remaining work
+1. Coordinate shared mise metadata/cache and Node binary relocation through the
+   [shared host plan](../../server-management/plans/dependency-storage.md).
+   The current registration still resolves to `/opt/node-v24.22.2`. Preserve the
+   existing exact pin and all Ruby/Node consumers; do not upgrade dependencies.
+2. After separately authorized activation, verify the installed unit, intended
+   independent systemd process and fresh bounded direct local status response.
+   Do not trigger SSH/ADB/playback or touch household state/uploads/credentials.
+3. Before separately approved cleanup, confirm new writes land on the expected
+   data volume and preserve the necessary rollback point. Existing caches,
+   runtime copies and Android toolchains are not cleanup candidates by default.
 
-1. Keep the existing mise Node pin. Source, dist and node_modules already reside
-   on the data volume; do not create an extra shared node_modules tree or run a
-   build/install over the served instance as a disposable check.
-2. Point approved npm installs at the shared volume-backed npm cache. Preserve
-   package-lock.json and npm authentication settings. Coordinate shared mise
-   storage through the host plan; runtime selection and disk placement are
-   separate from upgrading dependency versions.
-3. Preserve the existing volume-local Android JDK, SDK, Gradle cache, signing
-   state and wrapper. They are not cleanup candidates or a reason to move Java
-   back to the system drive.
-4. When changing the service runtime boundary, update its repository-owned unit
-   and install/start scripts together, check volume readiness and the exact
-   installed mise pin, and prohibit package downloads at service start. Do not
-   change current boot/restart behavior.
-5. Check native better-sqlite3 loading and relevant isolated tests/builds away
-   from the live dist directory. After a separately authorized activation, verify
-   the intended independent manager and direct local status response, with no
-   SSH/ADB/playback effects. Confirm cache writes use sdb before approved cleanup.
-
-Household state, uploads, credentials and private browser profiles remain
-untouched. Use short chat results and a necessary rollback point, not audit
-archives. Update development/service docs and remove this plan after completion.
+Remove this plan when those remaining operations are complete.
