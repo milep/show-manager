@@ -7,6 +7,17 @@
 - Host-run development and deployment on one server.
 - Production runtime uses `systemd`.
 
+## Working defaults
+- This is a small personal household application, not a platform or high-availability
+  product. Prefer useful features and a fast edit/check loop.
+- Keep implementations small and direct. Do not add workflow engines, audit systems,
+  formal acceptance stages or substantial infrastructure without a concrete need;
+  ask before expanding the process.
+- Temporary UI/cosmetic limitations can be acceptable. Lost media/state, leaked
+  credentials, unexpected playback/device actions and replayed uncertain writes are not.
+- Use proportionate checks and keep temporary features temporary. These defaults do
+  not bypass required review, data safeguards or live-operation approval.
+
 ## Repo-root sessions
 - Read `README.md` first, then only the docs relevant to the task.
 - The main checkout is `/mnt/HC_Volume_105934557/workspace/projects/show-manager`;
@@ -21,7 +32,9 @@
 
 ## Engineering
 - Before non-trivial coding or review, read the advertised global
-  `software-engineering` skill. Report a missing skill instead of guessing its path.
+  `software-engineering` skill, then the local
+  [show-manager-engineering](.agents/skills/show-manager-engineering/SKILL.md) skill.
+  Report a missing skill instead of guessing its path.
 - Keep changes small and direct. Read the implementation, callers, and relevant tests
   before structural edits; verify external APIs against installed versions.
 - Give mutable state, SQLite transactions, timers, subprocesses, and SSH readers one
@@ -93,26 +106,51 @@
 - Server commands run real application code. Do not start them against household
   data or occupied service ports as disposable test fixtures.
 
+## Workbench server lifetimes
+- Foreground development/test commands are task-owned; tool cancellation, timeouts
+  or Workbench shutdown can stop them.
+- A development/manual-testing server intentionally left running needs an authorized
+  project-owned manager outside Workbench's systemd control group. `nohup`, `setsid`
+  and backgrounding are not independence; never weaken Workbench's KillMode.
+- Do not create services, enable boot/restart behavior, or reuse the household
+  service/data/ports as a workaround without the applicable approval.
+- After startup exits, verify the intended process/manager and ownership, then make
+  a fresh bounded read-only request directly to its local endpoint, bypassing proxies.
+  Logs, a PID, an open port or workspace port status alone do not prove readiness.
+- Temporary test servers/children retain normal cancellation and cleanup.
+
 ## Validation and Independent Review
 - Select focused checks for the changed behavior. Use the full suite and relevant
   builds for cross-cutting, auth, storage, or process-ownership changes; do not repeat
   equivalent checks merely for reassurance.
 - Documentation-only work needs diff review and `git diff --check`, not a build or restart.
-- Image assets do not require independent review. Review functional code changes normally;
-  validate image format, size and rendering separately.
+- Images/binary artifacts do not require code review; exclude them from source-review
+  paths and validate format, size and rendering separately. Unchanged already-reviewed
+  packaging/rebuilds and deployment-only tasks do not need another source review.
 - Add a focused regression test for a confirmed bug when in scope.
 - Use manual validation only when useful and explicitly authorized for live devices;
   distinguish synthetic coverage from actual browser/device acceptance.
-- Every coding task requires independent review after implementation and checks,
-  before completion, commit, or deployment. Passing tests and self-review do not replace it.
-- In Workbench, invoke `review_source` with profile `advanced`, a concise task/rules/checks
-  brief, and exact Git base plus every task-owned path. Omit head to review uncommitted
-  edits/new files; do not serialize the patch into a tool-less packet. `review_evidence`
-  is for self-contained non-repository evidence only.
-- Reconcile findings, fix confirmed in-scope bugs with regression coverage, and request
-  a linked corrected-source review when code changes. Check source drift and record
-  the review outcome. Unavailable/incomplete review leaves acceptance pending; do not
-  silently retry or substitute self-review. Honor an explicit user review opt-out.
+- Follow Workbench's shared risk-based review policy: substantive/consequential code
+  or configuration needs independent review after checks and before completion, commit
+  or deployment. Judge risk/effect, not line count; passing tests/self-review do not replace it.
+- Small mechanical low-risk changes clear from the diff and locally checkable have a
+  standing exemption. They must not broaden access, weaken auth/trust, risk stored data,
+  alter execution ownership or remove a required access/recovery path. Review failure
+  alone never makes a change exempt. Inspect the diff and run relevant checks.
+- For required reviews, invoke `review_source` with profile `advanced`, a concise
+  task/rules/checks brief, exact Git base and all meaningful task-owned source-text paths.
+  Omit head for uncommitted edits/new files; do not send an inline patch/transcript.
+  Mechanically regenerated artifacts may be excluded only with generation/semantic
+  checks and exclusions disclosed; review changed generators/validation logic. Do not
+  label authored fixtures, catalogs or lockfiles as generated to avoid coverage.
+- Reconcile findings, fix confirmed in-scope bugs with regression coverage, and use
+  linked corrected-source reviews under the current tool rules. Verify returned source
+  identities/drift and record an honest outcome. After a confirmed failure, inspect it
+  and use an allowed explicit linked replacement; never blindly redispatch uncertain work
+  or rename tasks to replay it. Incomplete coverage/provider failure is not a code defect.
+- Unavailable/incomplete required review leaves acceptance pending; do not substitute
+  self-review or tool-less evidence review. `review_evidence` is for self-contained
+  non-repository evidence only. Honor explicit user review/budget opt-outs and disclose them.
 
 ## Git and Delivery
 - The existing branch is `main`, not Workbench's `master`. Do not rename it or change
@@ -134,7 +172,8 @@
 
 ## Native Helpers and Task Tracking
 - Keep scope, architecture, live operations, and final acceptance with the parent agent.
-  Small tasks need no delegation; do not build a supervisor framework or SDK session.
+  Helpers are optional, not a routine pre-task audit. Handle ordinary tasks directly;
+  delegate only for a concrete benefit, not another supervisor framework or SDK session.
 - Use native `delegate` for a bounded foreground question or review. Use `subagent`
   only when independent background work usefully overlaps the parent's work.
 - Give helpers a complete assignment: goal, relevant paths/contracts, allowed writes,
@@ -144,13 +183,18 @@
   application/provider smoke calls, live SQLite, household playback, SSH/ADB,
   installs, or service changes.
 - Await native handoffs; do not poll worker transcripts or use Beads as a dispatcher.
-  Ordinary parent Stop does not stop background workers. Explicitly stop/join owned
-  workers before integration or live activation; worker completion is not acceptance.
+  Incorporate required same-task results before final status; unrelated background work
+  need not block it. A worker report is evidence, not live authorization or a reason
+  to commission another audit.
+- Ordinary parent Stop does not stop background workers. Stop/join task-owned workers
+  before integration or live activation; worker completion is not acceptance.
 - Use Beads for task tracking. See [.beads/README.md](.beads/README.md) for the `sm`
   store, local-only policy and dedicated local backup.
 - Run `bd where` and verify this project's store, then `bd prime`,
   `bd ready`, and `bd show ID` before claiming work. Reuse one task for bounded helpers.
   Never inherit Workbench's store or initialize a missing store without approval.
+- Project-local Beads/backup policy overrides generic CLI examples; do not enable
+  remote sync, hooks, automatic exports or staging without approval.
 - Close a task only after parent acceptance and relevant checks; use `bd backup sync`
   after mutation batches when a local backup is configured.
 
@@ -174,13 +218,30 @@
 - Use separate temporary data roots and SQLite fixtures, never the household store.
 - Use synthetic providers; mock network, paid model APIs, Raspberry Pi `ssh`/`scp`,
   ADB, media tools, and device input rather than touching live services or playback.
-- Test route behavior with Supertest.
+- Prefer Supertest request/controller coverage for API guards, validation and observable
+  state changes; use service/unit tests for core logic.
 - Test shared schema changes with route or service coverage.
+- Inspect selected test setup for build side effects. `test/youtube-titles.test.ts`
+  compiles into root `dist/`; run it/full suites in an isolated source checkout, not
+  over the served household runtime. Worktrees still do not isolate ports/data/devices.
 - Each check owns cleanup: use teardown or `finally` to close databases, timers,
   child processes, connections, and browser contexts before removing temporary data.
   Inspect cleanup after interruptions and report failures.
 - Do not add browser E2E tooling without explicit need. Use the advertised
   `web-interaction` skill for a one-off browser check with an isolated profile.
+
+## Documentation and delivery notes
+- Copy useful contracts/procedures, not another project's deployment grants, package
+  pins, branch names or store paths. Workbench owns coding execution; Show Manager
+  owns its application state, devices and approved runtime.
+- Give concise changed/checked/pending results in chat. Do not append task, approval,
+  test, deployment or cleanup histories, routine PID/digest tables, or audit narratives
+  to repository docs. Required source-review identity/drift checks still apply.
+- Keep only operational receipts needed for release identity, uncertain-effect recovery,
+  active diagnosis or rollback; no new audit framework. This does not authorize deleting
+  retained runtime data or backups.
+- Clean temporary test resources promptly and only within their owned scope. Preserve
+  resources still needed for diagnosis/recovery and disclose why they remain.
 
 ## Environment & Configuration
 - This runs on one host machine.

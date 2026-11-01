@@ -15,4 +15,6 @@
   require applicable live-operation approval and the explicit frame serial
   `192.168.68.129:5555`; never restart shared ADB or touch the TV.
 - Keep APKs, build outputs, wrapper runtime JAR, caches and signing keys out of Git.
-  Preserve signing identity for updates. All coding requires independent review.
+  Preserve signing identity for updates. Follow root's risk-based review policy;
+  native URL/bridge, lifecycle and device-ownership changes require independent review.
+  APK-only packaging of unchanged reviewed source does not require another review.
