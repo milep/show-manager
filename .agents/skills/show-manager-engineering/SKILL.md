@@ -35,9 +35,6 @@ path. These principles add project contracts, not a new process or review stage.
 
 ## Focused validation
 
-- Before executing tests or investigating their output, read
-  [show-manager-testing](../show-manager-testing/SKILL.md) for the agent runner,
-  diagnostic inspection and exact-owned artifact cleanup procedure.
 - Prefer Vitest/Supertest request/controller tests for API guards, validation and
   observable state changes; use service/unit tests for core logic. Use temporary
   data roots/SQLite and synthetic providers, not household state or playback.
