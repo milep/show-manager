@@ -37,9 +37,10 @@ process/control group and make a fresh bounded read-only request to
 the latter queries the Pi over SSH. No playback, SSH or ADB checks are needed
 for this runtime-only operation.
 
-The previous unit is retained at
-`/mnt/HC_Volume_105934557/workspace/runtimes/rollback/show-manager-service/show-manager.service`.
-For an approved rollback, restore that file to
+The unit from before installed-host-tooling setup is retained at
+`/mnt/HC_Volume_105934557/workspace/runtimes/rollback/show-manager-service/show-manager.service.before-installed-tools`.
+The older `show-manager.service` copy in the same directory is also retained.
+For an approved unit-only rollback, restore the intended retained file to
 `/etc/systemd/system/show-manager.service`, reload systemd, restart only
 `show-manager.service`, and repeat the direct health/ownership checks.
 
