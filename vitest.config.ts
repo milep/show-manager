@@ -6,6 +6,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    setupFiles: ["./scripts/test-context.ts"],
     include: ["test/**/*.test.ts"],
     coverage: {
       reporter: ["text", "html"],
