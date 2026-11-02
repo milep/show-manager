@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+// Shared browser schemas must work under script-src 'self' without unsafe-eval.
+z.config({ jitless: true });
+
 export const mediaKindSchema = z.enum(["image", "video"]);
 
 export const mediaAssetSchema = z.object({

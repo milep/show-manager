@@ -1,13 +1,5 @@
-import YTMusic from "ytmusic-api";
-import type { SongDetailed, VideoDetailed } from "ytmusic-api";
 import type { YoutubeSearchResponse, YoutubeSearchResult, YoutubeSearchSuggestionsResponse } from "../../../shared/show-schema.js";
-
-export type YTMusicClient = {
-  initialize(options?: { cookies?: string; GL?: string; HL?: string }): Promise<unknown>;
-  searchSongs(query: string): Promise<SongDetailed[]>;
-  searchVideos(query: string): Promise<VideoDetailed[]>;
-  getSearchSuggestions(query: string): Promise<string[]>;
-};
+import { createYoutubeMusicClient, type MusicSearchClient } from "./youtube-music-client.js";
 
 export type YoutubeDataApiClient = {
   searchVideos(query: string): Promise<YoutubeSearchResult[]>;
@@ -45,32 +37,6 @@ function durationText(durationSeconds: number | null): string | null {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${minutes}:${seconds.toString().padStart(2, "0")}`;
-}
-
-export function normalizeSong(item: SongDetailed): YoutubeSearchResult {
-  return {
-    kind: "song",
-    videoId: item.videoId,
-    title: item.name,
-    artists: [item.artist.name],
-    album: item.album?.name ?? null,
-    duration: durationText(item.duration),
-    durationMs: item.duration === null ? null : item.duration * 1000,
-    thumbnails: item.thumbnails.map((thumbnail) => thumbnail.url),
-  };
-}
-
-export function normalizeVideo(item: VideoDetailed): YoutubeSearchResult {
-  return {
-    kind: "video",
-    videoId: item.videoId,
-    title: item.name,
-    artists: [item.artist.name],
-    album: null,
-    duration: durationText(item.duration),
-    durationMs: item.duration === null ? null : item.duration * 1000,
-    thumbnails: item.thumbnails.map((thumbnail) => thumbnail.url),
-  };
 }
 
 function parseIsoDurationMs(value: string | undefined): number | null {
@@ -175,13 +141,11 @@ type YoutubeDataVideosResponse = {
 };
 
 export class YoutubeSearchService {
-  private readonly client: YTMusicClient;
   private readonly youtubeDataApiClient: YoutubeDataApiClient | null;
   private readonly confirmedVideoSearch: ConfirmedVideoSearch | null;
-  private initializePromise: Promise<void> | null = null;
+  private clientPromise: Promise<MusicSearchClient> | null = null;
 
-  constructor(client: YTMusicClient = new YTMusic(), youtubeDataApiClient: YoutubeDataApiClient | null = null, confirmedVideoSearch: ConfirmedVideoSearch | null = null) {
-    this.client = client;
+  constructor(private readonly createClient: () => Promise<MusicSearchClient> = createYoutubeMusicClient, youtubeDataApiClient: YoutubeDataApiClient | null = null, confirmedVideoSearch: ConfirmedVideoSearch | null = null) {
     this.youtubeDataApiClient = youtubeDataApiClient;
     this.confirmedVideoSearch = confirmedVideoSearch;
   }
@@ -192,8 +156,8 @@ export class YoutubeSearchService {
       throw new Error("Search query is required.");
     }
 
-    await this.initialize();
-    return { suggestions: await this.client.getSearchSuggestions(trimmed) };
+    const client = await this.getClient();
+    return { suggestions: await client.suggestions(trimmed) };
   }
 
   async search(query: string): Promise<YoutubeSearchResponse> {
@@ -241,8 +205,7 @@ export class YoutubeSearchService {
   }
 
   private async searchSongs(query: string): Promise<YoutubeSearchResult[]> {
-    await this.initialize();
-    return (await this.client.searchSongs(query)).map(normalizeSong);
+    return (await this.getClient()).search(query, "song");
   }
 
   private async searchVideos(query: string): Promise<VideoSearchResponse> {
@@ -252,21 +215,19 @@ export class YoutubeSearchService {
       } catch (error) {
         const message = `YouTube Data API video search failed; used YouTube Music fallback: ${errorMessage(error)}`;
         logSearchError("YouTube Data API video search failed; falling back to YouTube Music", error);
-        await this.initialize();
-        return { results: (await this.client.searchVideos(query)).map(normalizeVideo), warning: message };
+        return { results: await (await this.getClient()).search(query, "video"), warning: message };
       }
     }
-    await this.initialize();
-    return { results: (await this.client.searchVideos(query)).map(normalizeVideo), warning: null };
+    return { results: await (await this.getClient()).search(query, "video"), warning: null };
   }
 
-  private initialize(): Promise<void> {
-    if (!this.initializePromise) {
-      this.initializePromise = this.client.initialize({ GL: "US", HL: "en" }).then(() => undefined).catch((error: unknown) => {
-        this.initializePromise = null;
+  private getClient(): Promise<MusicSearchClient> {
+    if (!this.clientPromise) {
+      this.clientPromise = this.createClient().catch((error: unknown) => {
+        this.clientPromise = null;
         throw error;
       });
     }
-    return this.initializePromise;
+    return this.clientPromise;
   }
 }

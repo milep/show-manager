@@ -17,6 +17,14 @@ describe("loadConfig", () => {
     expect(config.youtubeDataApiKey).toBe("test-key");
   });
 
+  it.each(["127.0.0.1", "::1", "2001:db8::1"])("preserves IP host validation for %s after the Zod upgrade", (host) => {
+    expect(loadConfig({ SHOW_MANAGER_HOST: host }).host).toBe(host);
+  });
+
+  it.each(["localhost", "127.0.0.999", "https://example.com"])("rejects a non-IP host %s", (host) => {
+    expect(() => loadConfig({ SHOW_MANAGER_HOST: host })).toThrow(/Invalid config/);
+  });
+
   it("rejects invalid port", () => {
     expect(() => loadConfig({ SHOW_MANAGER_PORT: "99999" })).toThrow(/Invalid config/);
   });

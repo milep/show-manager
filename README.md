@@ -184,6 +184,11 @@ ssh rasp 'adb devices -l'
 
 The TV should appear as `192.168.1.104:5555 device`.
 
+YouTube Music search uses `youtubei.js` anonymously for songs, videos and
+suggestions. It does not load player JavaScript, persist account/session state or
+retry failed requests. Each provider request has an eight-second deadline.
+The optional YouTube Data API video search and Music fallback remain separate.
+
 Search YouTube Music:
 
 ```bash

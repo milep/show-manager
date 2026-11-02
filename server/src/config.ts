@@ -12,7 +12,7 @@ export const YOUTUBE_TV_PACKAGE = "com.google.android.youtube.tv";
 const DEFAULT_PUBLIC_BASE_URL = "https://show.example.invalid";
 
 const configSchema = z.object({
-  SHOW_MANAGER_HOST: z.string().ip().default("127.0.0.1"),
+  SHOW_MANAGER_HOST: z.union([z.ipv4(), z.ipv6()]).default("127.0.0.1"),
   SHOW_MANAGER_PORT: z.coerce.number().int().min(1).max(65535).default(4791),
   SHOW_MANAGER_DATA_ROOT: z.string().min(1).default("/home/devops/data/dev/show-manager"),
   SHOW_MANAGER_RASP_SSH_TARGET: z.string().min(1).default("rasp"),
