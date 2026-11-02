@@ -1,4 +1,12 @@
-# Agent test diagnostics
+---
+name: show-manager-testing
+description: Run, interpret, or debug Show Manager tests and diagnostic artifacts. Read before executing tests, rerunning failures, investigating logs, or changing test reporting. Covers native selectors, JSONL results, private artifacts, attribution limits, isolation, cancellation and exact-owned cleanup. Agent-only guidance.
+---
+
+# Show Manager testing and diagnostics
+
+Agent-only procedure. Follow [AGENTS.md](../../../AGENTS.md) for permissions,
+isolation and review; this skill does not authorize live operations or installs.
 
 Run the existing command through the pinned runtime:
 

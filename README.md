@@ -568,8 +568,6 @@ Run `npm run test:node` for the dependency-free admission regression tests.
 ./scripts/with-node.sh npm run dev:web
 ```
 
-Agent result records, full logs and exact-run cleanup: [test diagnostics](docs/test-diagnostics.md).
-
 ## Host deployment
 
 See the canonical [deployment runbook](docs/deployment.md) for approved-revision,

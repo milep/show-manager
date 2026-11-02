@@ -215,6 +215,13 @@
 - Service restart is unnecessary.
 
 ## Testing
+- Before running, interpreting or debugging tests, read the project
+  [show-manager-testing](.agents/skills/show-manager-testing/SKILL.md) skill.
+  This is the canonical agent-only procedure for result records, complete diagnostics,
+  attribution limits and artifact cleanup; read it even if absent from the skill catalog.
+- Agent Vitest command: `./scripts/with-node.sh npm --silent test -- [native selectors]`.
+  Require a successful completion record and exit code; missing completion is incomplete.
+  Inspect the exact reported run directory, then remove only that owned run after diagnosis.
 - Prefer focused Vitest tests of observable behavior and meaningful failure paths.
 - Use separate temporary data roots and SQLite fixtures, never the household store.
 - Use synthetic providers; mock network, paid model APIs, Raspberry Pi `ssh`/`scp`,
