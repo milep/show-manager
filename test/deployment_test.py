@@ -182,6 +182,29 @@ class DeploymentTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'not owned'):
                 ops.check_listener('99999999', port)
 
+    def test_real_ss_allows_separate_proxy_on_same_port_and_checks_backend_stop(self):
+        with socket.socket() as backend, socket.socket() as proxy:
+            backend.bind(('127.0.0.1', 0))
+            backend.listen()
+            port = backend.getsockname()[1]
+            proxy.bind(('127.0.0.2', port))
+            proxy.listen()
+            ops.check_listener(str(os.getpid()), port)
+            self.assertEqual(len(ops.backend_listeners(port)), 1)
+            backend.close()
+            self.assertEqual(ops.backend_listeners(port), [])
+            with self.assertRaisesRegex(RuntimeError, 'not owned'):
+                ops.check_listener(str(os.getpid()), port)
+
+    def test_wildcard_backend_listener_never_passes_health_or_stopped_check(self):
+        with socket.socket() as listener:
+            listener.bind(('0.0.0.0', 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            self.assertEqual(len(ops.backend_listeners(port)), 1)
+            with self.assertRaisesRegex(RuntimeError, 'not owned'):
+                ops.check_listener(str(os.getpid()), port)
+
     def test_real_curl_rejects_truncated_http_200_even_with_expected_output(self):
         class Truncated(BaseHTTPRequestHandler):
             def log_message(self, *args):

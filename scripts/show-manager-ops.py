@@ -92,8 +92,16 @@ def preflight():
     run(str(TOOLS / 'with-node.sh'), 'node', '--version')
 
 
+def backend_listeners(port):
+    # Caddy legitimately owns a different, specific address on the same port.
+    # Wildcards still conflict with the backend and must not count as stopped.
+    addresses = {f'127.0.0.1:{port}', f'0.0.0.0:{port}', f'*:{port}', f'[::]:{port}'}
+    lines = run('ss', '-H', '-ltnp', f'sport = :{port}', capture=True).splitlines()
+    return [line for line in lines if line.split()[3] in addresses]
+
+
 def check_listener(pid, port):
-    listeners = run('ss', '-H', '-ltnp', f'sport = :{port}', capture=True).splitlines()
+    listeners = backend_listeners(port)
     require(len(listeners) == 1 and listeners[0].split()[3] == f'127.0.0.1:{port}'
             and f'pid={pid},' in listeners[0], 'Expected listener is not owned by the service main process')
 
@@ -156,7 +164,7 @@ def deploy(revision):
     PHASE = 'stop'
     run('sudo', '-n', 'systemctl', 'stop', UNIT)
     require(run('systemctl', 'show', UNIT, '-p', 'MainPID', '--value', capture=True) == '0', 'Service did not stop')
-    require(not run('ss', '-H', '-ltn', 'sport = :4791', capture=True), 'Application listener remains after stop')
+    require(not backend_listeners(4791), 'Application listener remains after stop')
     PHASE = 'source update'
     run('git', 'merge', '--ff-only', revision)
     require(git('rev-parse', 'HEAD') == revision, 'Checkout did not reach approved revision')

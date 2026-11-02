@@ -38,7 +38,9 @@ reset/seeding for forward upgrades. Startup resumes existing household automatio
 according to its persisted state; it is not a synthetic playback test.
 
 Readiness checks require the systemd main process, expected command/cwd/control
-group and exclusive listener ownership. Fresh bounded, proxy-bypassed full GETs
+group and exclusive loopback backend listener ownership. Caddy's separate tailnet
+listener on the same port is left alone; wildcard backend binds are rejected.
+Fresh bounded, proxy-bypassed full GETs
 must return `ok` at `/status` and built HTML at `/photoframe/`, with the same active
 process afterwards. This checks host delivery, not device rendering or playback.
 `/api/status` is intentionally excluded: it contacts the Pi over SSH.
