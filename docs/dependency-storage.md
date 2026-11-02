@@ -22,12 +22,13 @@ cache, temporary files and signing state; this Node wrapper does not change them
 
 ## Service boundary
 
-The installed household unit requires the volume mount and starts through
-`with-node.sh`, matching the repository unit.
-Startup does not invoke npm, download tools or install dependencies. User/group,
-boot enablement, restart policy and shutdown timeout are unchanged. The install
-script uses the same wrapper for locked dependencies/builds and requires separate
-approval for that dependency set and its live install/restart.
+The repository unit requires the volume mount and starts through a separately
+installed `/usr/local/lib/show-manager/with-node.sh`, independent of historical
+checkout scripts. Installing this tooling/unit is separate from deployment and
+requires approval; source edits do not activate it. Startup does not invoke npm,
+download tools or install dependencies. User/group, boot enablement, restart policy
+and shutdown timeout are unchanged. The [deployment runbook](deployment.md) owns
+the locked stop/update/dependency-install/build/start procedure.
 
 Future source edits do not update the installed unit or running process. Activate
 changes only in an approved maintenance window; verify the intended systemd

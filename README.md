@@ -542,10 +542,10 @@ See [dependency storage](docs/dependency-storage.md) for commands, safeguards
 and shared volume-backed Node/cache placement. The Android JDK/SDK
 remain managed by the volume-local [Android wrapper](android/README.md).
 
-The installed service unit and repository installer use the guarded runtime wrapper.
-Future source edits do not activate changes: installing a new unit/restarting
-the live household service still needs approval. A pin change alone does not
-update its process.
+The repository service definition uses a separately installed guarded runtime
+launcher. Activating this tooling/unit requires explicit approval; source edits
+or a pin change alone do not update the installed unit or running process.
+See the [deployment runbook](docs/deployment.md).
 
 Stable Node.js `>=22.23.4 <23 || >=24.22.1 <25` is required. Normal npm
 installs, builds, starts and dev commands reject older patches, prereleases and
@@ -563,15 +563,16 @@ Run `npm run test:node` for the dependency-free admission regression tests.
 ./scripts/with-node.sh npm run dev:web
 ```
 
-## VPS service install
+## Host deployment
 
-```bash
-./scripts/install-systemd-dev.sh
-./scripts/show-manager-status.sh
-./scripts/show-manager-restart.sh
-```
+See the canonical [deployment runbook](docs/deployment.md) for approved-revision,
+locked stop/update/build/start deployment, separate host-tooling installation and
+recovery. `install-systemd-dev.sh` now installs tooling/unit only; it does not
+install dependencies, build, enable or restart the service. The new installed
+commands require that separate setup before use.
 
-Service binds to localhost in the public setup.
+Pi and photoframe updates remain separate approved operations. Host deployment
+binds only to `127.0.0.1:4791` and does not deploy to devices.
 
 ## Raspberry Pi player install
 

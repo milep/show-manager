@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+# The installed service launcher survives source changes, including older revisions.
+if [[ ${BASH_SOURCE[0]} == /usr/local/lib/show-manager/with-node.sh ]]; then
+  repo_root=/home/devops/workspace/projects/show-manager
+else
+  repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+fi
 volume=/mnt/HC_Volume_105934557
 volume_uuid=a0064c9a-56c2-48f2-8485-173347749e77
 
@@ -15,7 +20,9 @@ esac
 [[ $(id -un) == devops ]] || fail "Run as devops; do not mix other users into the shared npm cache."
 
 # Check the actual mount, not a directory left behind on the system disk.
-[[ $(findmnt --mountpoint "$volume" -rn -o UUID) == "$volume_uuid" ]] ||
+mounted_uuid=$(findmnt --mountpoint "$volume" -rn -o UUID) ||
+  fail "Cannot verify the data volume at $volume; no command was run."
+[[ $mounted_uuid == "$volume_uuid" ]] ||
   fail "Expected data volume is not mounted at $volume; no command was run."
 
 cd -- "$repo_root"
@@ -30,7 +37,9 @@ runtime=$("$mise" --no-config where "node@$pin") ||
   fail "Node $pin is not installed in mise; runtime setup needs approval."
 [[ -x "$runtime/bin/node" && -x "$runtime/bin/npm" ]] ||
   fail "Incomplete mise Node $pin installation."
-[[ $("$runtime/bin/node" --version) == "v$pin" ]] ||
+installed_version=$("$runtime/bin/node" --version) ||
+  fail "Installed Node version check failed; no command was run."
+[[ $installed_version == "v$pin" ]] ||
   fail "Installed Node does not match mise.toml ($pin)."
 
 export PATH="$runtime/bin:$PATH"

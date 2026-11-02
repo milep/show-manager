@@ -58,8 +58,10 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now photoframe-proxy.service
 ```
 
-For updates, keep a copy of the installed script/unit before replacing them, then
-restart only `photoframe-proxy.service` after syntax checks and validation.
+For updates, keep a copy of the installed script/unit before replacing them.
+Stop only `photoframe-proxy.service` first; replace and validate the files, reload
+systemd, then start that service (do not re-enable or restart unrelated services).
+See [deployment boundaries](deployment.md#pi-and-photoframe-boundaries).
 
 ## Checks and recovery
 
@@ -76,13 +78,17 @@ On the Pi:
 systemctl is-active photoframe-proxy.service
 systemctl is-enabled photoframe-proxy.service
 sudo journalctl -u photoframe-proxy.service -n 30 --no-pager
-ss -ltn 'sport = :8080'
-curl --max-time 10 http://100.65.130.34:4791/api/photoframe/time
-sudo systemctl restart photoframe-proxy.service
+sudo ss -ltnp 'sport = :8080'
+systemctl show photoframe-proxy.service -p MainPID -p ControlGroup -p ExecStart
+curl --disable --noproxy '*' --connect-timeout 2 --max-time 10 --fail --silent --show-error \
+  http://192.168.68.126:8080/api/photoframe/time
 ```
 
-From a LAN device, verify page HTML, all referenced assets, and the JSON time API
-return 200. Check `/`, `/playlist-manager`, `/api/auth/access`, `/api/status`, and
+Confirm the Pi listener belongs to the intended service main process/control
+group and installed script. The curl must complete successfully with valid fresh
+JSON, not merely print HTTP 200 headers.
+From a LAN device, verify complete page HTML, all referenced assets, and the JSON
+time API using bounded, proxy-bypassed requests. Check `/`, `/playlist-manager`, `/api/auth/access`, `/api/status`, and
 `/api/tv/power-toggle` return 404. POST to `/api/tv/power-toggle` must return 405
 without forwarding to Godet. Tailnet IP `100.116.239.116:8080` should not listen.
 Capture a frame screenshot to confirm the page actually renders and updates.

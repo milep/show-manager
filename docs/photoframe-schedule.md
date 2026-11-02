@@ -23,6 +23,13 @@ manually re-enabling/authorizing Wi-Fi ADB. A hard power-off cannot be woken thi
 
 ## Install/update (approved operation only)
 
+For an update, first record whether the timer was enabled/active, then use the
+pause commands below to stop the timer and service before replacing files.
+Retain existing installed scripts/units as recovery copies. Resume only the
+previously approved schedule after validation; do not enable a previously paused
+timer as an incidental update. The enable/start commands below are for an approved
+first activation. Pause this schedule during conflicting APK/device maintenance.
+
 Copy the three files from `deploy/photoframe-schedule/` to the Pi, then:
 
 ```sh

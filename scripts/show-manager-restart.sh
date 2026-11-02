@@ -1,5 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
-sudo systemctl restart show-manager
-sudo systemctl status show-manager --no-pager
+exec /usr/local/lib/show-manager/show-manager-ops.py restart

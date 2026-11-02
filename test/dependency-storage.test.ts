@@ -95,6 +95,20 @@ describe("volume-backed project runtime", () => {
     await f.noApp();
   });
 
+  it("rejects a failed mount query even if it printed the expected UUID", async () => {
+    const f = await fixture();
+    await writeFile(`${f.root}/bin/findmnt`, '#!/bin/bash\necho "$FAKE_UUID"\nexit 1\n');
+    await expect(f.run()).rejects.toMatchObject({ stderr: expect.stringContaining("Cannot verify the data volume") });
+    await f.noApp();
+  });
+
+  it("rejects a failed Node version query even if it printed the expected version", async () => {
+    const f = await fixture();
+    await writeFile(`${f.root}/runtime/bin/node`, '#!/bin/bash\necho "$FAKE_VERSION"\nexit 1\n');
+    await expect(f.run()).rejects.toMatchObject({ stderr: expect.stringContaining("Node version check failed") });
+    await f.noApp();
+  });
+
   it("checks the installed executable's exact version", async () => {
     const f = await fixture();
     await expect(f.run(undefined, { FAKE_VERSION: "v24.22.1" })).rejects.toMatchObject({ stderr: expect.stringContaining("does not match mise.toml") });
@@ -117,13 +131,14 @@ describe("volume-backed project runtime", () => {
   it("keeps service ownership/restart policy and requires the volume before guarded startup", async () => {
     const unit = await readFile("deploy/systemd/show-manager.service", "utf8");
     expect(unit).toContain(`RequiresMountsFor=${volume}\nAssertPathIsMountPoint=${volume}\n`);
-    expect(unit).toContain("ExecStart=/home/devops/workspace/projects/show-manager/scripts/with-node.sh node /home/devops/workspace/projects/show-manager/dist/server/src/main.js\n");
+    expect(unit).toContain("ExecStart=/usr/local/lib/show-manager/with-node.sh node /home/devops/workspace/projects/show-manager/dist/server/src/main.js\n");
     for (const line of ["User=devops", "Group=devops", "Restart=always", "RestartSec=3", "TimeoutStopSec=20", "WantedBy=multi-user.target"]) {
       expect(unit.split("\n")).toContain(line);
     }
     const installer = await readFile("scripts/install-systemd-dev.sh", "utf8");
-    expect(installer).toContain('"${REPO_DIR}/scripts/with-node.sh" npm ci\n');
-    expect(installer).toContain('"${REPO_DIR}/scripts/with-node.sh" npm run build\n');
-    expect(installer).not.toContain("npm install");
+    expect(installer).toContain('scripts/with-node.sh scripts/show-manager-ops.py "$TOOLS/"');
+    expect(installer).not.toContain("npm ci");
+    expect(installer).not.toContain("npm run build");
+    expect(installer).not.toContain("systemctl restart");
   });
 });
