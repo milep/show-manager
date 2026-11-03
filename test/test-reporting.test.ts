@@ -285,3 +285,40 @@ it("terminates surviving task-group descendants when the Vitest supervisor crash
     }
   }
 }, 25_000);
+
+it.each(["timeout", "error", "delayed"])("waits for settled onClose work: %s", async (mode) => {
+  const config = await fixture({ "pass.test.ts": 'import { it } from "vitest"; it("pass", () => {});' }, "teardownTimeout: 300,");
+  const observer = path.join(path.dirname(config), "close-reporter.ts");
+  await writeFile(observer, `
+    import { writeFileSync } from "node:fs";
+    import path from "node:path";
+    export default class {
+      onInit(ctx) {
+        ctx.onClose(async () => {
+          ${mode === "timeout" ? 'await new Promise(() => {});' : mode === "error" ? 'throw new Error("close callback failed", { cause: new Error("close cause") });' : 'await new Promise(r => setTimeout(r, 100));'}
+          writeFileSync(path.join(process.env.SHOW_MANAGER_TEST_RUN_DIR, "callback-settled.json"), "true", { mode: 0o600 });
+        });
+      }
+    }
+  `);
+  const { code, end, dir } = await run(config, ["--reporter", observer]);
+  expect(end).toMatchObject({ counts: { passed: 1, failed: 0 } });
+  if (mode === "delayed") {
+    expect(code).toBe(0);
+    expect(end.status).toBe("passed");
+    expect(await readFile(path.join(dir, "callback-settled.json"), "utf8")).toBe("true");
+    expect(await readFile(path.join(dir, "close-reached.json"), "utf8")).not.toBe("");
+  } else {
+    expect(code).not.toBe(0);
+    expect(end.status).toBe("incomplete");
+    expect(await readFile(path.join(dir, "incomplete.jsonl"), "utf8")).not.toBe("");
+    if (mode === "timeout") {
+      await expect(access(path.join(dir, "close-reached.json"))).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readRecords(path.join(dir, "incomplete.jsonl"))).toContainEqual(expect.objectContaining({ kind: "close_not_settled" }));
+    } else {
+      const errors = await readFile(path.join(dir, "infrastructure.jsonl"), "utf8");
+      expect(errors).toContain("close callback failed");
+      expect(errors).toContain("close cause");
+    }
+  }
+}, 20_000);

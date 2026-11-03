@@ -32,8 +32,19 @@ export default class AgentReporter implements Reporter {
   onInit(ctx: Vitest) {
     this.ctx = ctx;
     ctx.onClose(() => {
-      if (this.teardownGuard) clearTimeout(this.teardownGuard);
-      writeFileSync(path.join(this.dir, "close-reached.json"), encode({ run: this.run }), { mode: 0o600 });
+      // Observe the cached close promise without returning it to onClose:
+      // returning it would make close wait for itself. Defer until it is cached.
+      queueMicrotask(() => {
+        void ctx.close().then(() => {
+          if (this.teardownGuard) clearTimeout(this.teardownGuard);
+          writeFileSync(path.join(this.dir, "close-reached.json"), encode({ run: this.run }), { mode: 0o600 });
+        }, (error: unknown) => {
+          if (this.teardownGuard) clearTimeout(this.teardownGuard);
+          this.record("infrastructure.jsonl", { kind: "close_error", error });
+          this.record("incomplete.jsonl", { kind: "close_error" });
+          process.exitCode = 1;
+        });
+      });
     });
     // Vitest 4 logs close/global-teardown errors without necessarily changing
     // its exit code. Observe the logger API, never parse its formatted output.
@@ -82,10 +93,10 @@ export default class AgentReporter implements Reporter {
   onTestCaseResult(test: TestCase) { this.test(test); }
 
   onTestRunEnd: NonNullable<Reporter["onTestRunEnd"]> = (modules, errors, reason) => {
-    // Vitest's own teardown timer is unref'ed. Keep the event loop alive until
-    // close starts, so an unresolved global teardown cannot silently exit zero.
+    // A pending promise alone does not keep Node alive. Keep this watchdog
+    // referenced until all close work settles, not just until callbacks start.
     this.teardownGuard = setTimeout(() => {
-      this.record("incomplete.jsonl", { kind: "close_not_reached" });
+      this.record("incomplete.jsonl", { kind: "close_not_settled" });
       process.exitCode = 1;
     }, this.ctx.config.teardownTimeout + 1000);
     const counts = { passed: 0, failed: 0, skipped: 0, todo: 0, pending: 0, total: 0 };

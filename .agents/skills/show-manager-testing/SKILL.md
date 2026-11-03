@@ -44,8 +44,8 @@ contain sensitive fixture output: do not upload or commit them.
 - `infrastructure.jsonl`: Vitest logger errors, including close/global-teardown
   failures that Vitest 4 can otherwise log without a nonzero exit.
 - `reporter-end.json`: completion from the supported reporter hook.
-- `close-reached.json`: the close phase reached the supported `onClose` callback.
-- `incomplete.jsonl`: infrastructure errors or Vitest teardown timeout.
+- `close-reached.json`: Vitest's public `close()` promise settled after all close work.
+- `incomplete.jsonl`: infrastructure errors, unsettled close work or Vitest teardown timeout.
 - `worker-*.json`: worker/source mapping from the setup suite hook.
 
 Console messages carry the framework-provided task ID, source file, test name
@@ -68,8 +68,9 @@ are non-success; counts can be null if collection/completion was unavailable.
 A hard kill may leave only `start`: absence of `complete` means incomplete,
 never success. A tool timeout is an outer interruption, not a test assertion.
 
-The reporter keeps Vitest's otherwise-unref'ed teardown deadline alive until
-its close callback, preventing unresolved global teardown from silently exiting.
+The reporter keeps its referenced close watchdog active until Vitest's full close
+promise settles, preventing unresolved teardown or close callbacks from silently
+exiting successfully.
 The launcher preserves Vitest's isolation, default parallel fork workers and
 test/hook/teardown limits. It forwards cancellation to a task-owned process group,
 allows 15 seconds before forced termination and waits for child close. Non-passed
