@@ -322,3 +322,46 @@ it.each(["timeout", "error", "delayed"])("waits for settled onClose work: %s", a
     }
   }
 }, 20_000);
+
+it.each(["success", "failure"])("removes ShowStateStore roots after test %s", async (mode) => {
+  const config = await fixture({});
+  const rootsFile = path.join(path.dirname(config), "roots.jsonl");
+  await writeFile(path.join(path.dirname(config), "store.test.ts"), `
+    import { appendFileSync } from "node:fs";
+    import { vi } from "vitest";
+    import { ShowStateStore } from ${JSON.stringify(path.join(root, "server/src/services/show-state-store.ts"))};
+    vi.mock(${JSON.stringify(path.join(root, "test/test-helpers.ts"))}, async (importOriginal) => {
+      const original = await importOriginal();
+      return { ...original, makeTempPaths: async () => {
+        const paths = await original.makeTempPaths();
+        appendFileSync(${JSON.stringify(rootsFile)}, JSON.stringify(paths.root) + "\\n", { mode: 0o600 });
+        return paths;
+      } };
+    });
+    ${mode === "failure" ? `
+      vi.spyOn(ShowStateStore.prototype, "saveDraftShow").mockRejectedValue(new Error("synthetic store failure"));
+      vi.spyOn(ShowStateStore.prototype, "saveLibrary").mockResolvedValue({ items: [] });
+    ` : ""}
+    import ${JSON.stringify(path.join(root, "test/show-state-store.test.ts"))};
+  `);
+  let result: Awaited<ReturnType<typeof run>>;
+  let roots: string[] = [];
+  try {
+    result = await run(config);
+  } finally {
+    const content = await readFile(rootsFile, "utf8").catch((error: unknown) => {
+      if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return "";
+      throw error;
+    });
+    roots = content.trim().split("\n").filter(Boolean).map(line => {
+      const dir: unknown = JSON.parse(line);
+      if (typeof dir !== "string") throw new Error("Expected a recorded temporary root");
+      return dir;
+    });
+    for (const dir of roots) owned.add(dir);
+  }
+  expect(new Set(roots).size).toBe(2);
+  expect(result.code === 0).toBe(mode === "success");
+  expect(result.end).toMatchObject({ counts: { passed: mode === "success" ? 2 : 0, failed: mode === "failure" ? 2 : 0 } });
+  for (const dir of roots) await expect(access(dir)).rejects.toMatchObject({ code: "ENOENT" });
+}, 20_000);
