@@ -384,7 +384,7 @@ Five-button mapping (single presses verified live on the TCL TV on 2026-10-01):
 
 | Physical button | Captured Linux keydown | Queue action |
 | --- | --- | --- |
-| Play | Left Shift `42` then F5 `63` | Explicit resume. Never toggle. |
+| Play | Escape `1` or Left Shift `42` then F5 `63` (alternating) | Both explicitly resume. Never toggle. |
 | Stop | B `48` | Explicit pause. Keep the current track. |
 | Right | PageDown `109` | Existing skip: resume intent, mark current skipped, check the queue. |
 | Chain | Plain Tab `15`, no modifiers | Check power, wake if asleep or screensaver-dreaming, wait for native YouTube readiness, shuffle/replace/start cached Pippalot. |

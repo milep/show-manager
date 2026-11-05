@@ -55,7 +55,8 @@ class Keys:
         self.down.add(code)
         if not 0 <= now - (seconds + micros / 1000000) <= 0.5:
             return None
-        if code == 63 and 42 in self.down:
+        # The physical Play button alternates Escape and Shift+F5.
+        if code == 1 or (code == 63 and 42 in self.down):
             return 'play'
         if code == 48:
             return 'pause'

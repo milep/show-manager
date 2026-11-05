@@ -69,7 +69,7 @@ describe("HASACOOL Pi reader (Python standard library, synthetic fixtures)", () 
     });
     expect(result.error).toBeUndefined();
     expect(result.status, result.stdout + result.stderr).toBe(0);
-    expect(result.stderr).toContain("Ran 9 tests");
+    expect(result.stderr).toContain("Ran 10 tests");
     expect(result.stderr).toContain("OK");
   });
 });

@@ -37,6 +37,27 @@ class ReaderTests(unittest.TestCase):
         press(0, kind=0)
         self.assertIsNone(press(63))
 
+    def test_alternating_play_signals_resume_once_per_press(self):
+        escape = [self.event(1), self.event(1, 0)]
+        chord = [self.event(42), self.event(63), self.event(42, 0), self.event(63, 0)]
+        held_escape = [self.event(1), self.event(1, 2), self.event(1), self.event(1, 0)]
+        stale_escape = [self.event(1, age=10), self.event(1, 0)]
+        chunks = [b''.join(EVENT.pack(*e) for e in events)
+                  for events in (escape, chord, chord, held_escape, stale_escape)]
+        # Two signals captured for the second press were only 86ms apart.
+        ticks = (1.0, 2.0, 2.086, 3.0, 4.0, 4.1)
+        clock = iter([0, *[value for tick in ticks for value in (tick, tick)]])
+        with patch('__main__.receiver_nodes', return_value=['fixture']), \
+             patch('__main__.open_node', return_value=77), \
+             patch.object(time, 'monotonic', side_effect=lambda: next(clock)), \
+             patch.object(select, 'select', side_effect=[([77], [], [])] * 5 + [([0], [], [])]), \
+             patch.object(os, 'read', side_effect=[*chunks, b'']), \
+             patch.object(os, 'close') as closed, patch('builtins.print') as output:
+            run()
+            frames = [json.loads(call.args[0]) for call in output.call_args_list]
+            self.assertEqual([f['action'] for f in frames], ['play', 'play', 'play'])
+            closed.assert_called_once_with(77)
+
     def test_plain_tab_chain_and_alt_tab_windows_are_distinct(self):
         keys = Keys()
         def press(code, value=1):
