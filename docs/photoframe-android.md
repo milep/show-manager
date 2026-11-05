@@ -60,3 +60,26 @@ checks run as Gradle unit tests; Activity/WebView integration and actual backlig
 adjustment require physical acceptance. See the Android README for APK signing,
 installation and the device checklist. Neither JVM tests nor a successful APK
 build establish behavior on the P200.
+
+## Android Home and offline startup
+
+The wrapper (0.1.2+) can be chosen as Android's default Home while keeping its normal
+launcher entry. It uses one `singleTask` Activity, not a boot receiver/background
+watchdog. Native Settings/Back expose **Choose Android Home app** and **Android
+settings / Wi-Fi**, including when the page is unavailable; Exit alone is not Home
+recovery. The webpage cannot invoke these controls. Frameo, the device's sleep
+schedule, updater settings and root state are left untouched.
+
+Only transient safe GET read failures automatically retry: known network failures,
+the owned HTTP deadline and HTTP 500/502/503/504. Backoff is 5/10/20/40/60 seconds,
+capped at 60 and continuing while foreground; success or manual load resets it.
+Native errors remain visible. URL/navigation/redirect/content/TLS rejection and
+WebView/provider failure require manual recovery and never become automatic retries
+because of a synthetic WebView error callback. No brightness write is replayed.
+Settings/pause cancel retries and HTTP activity; a healthy paused document resumes
+without reload. Stale owners cannot restore a failed page or alter the current timer.
+
+See the [Android README](../android/README.md#homerecovery-physical-acceptance-and-rollback)
+for default-Home selection, physical offline-start acceptance and rollback to Frameo.
+Building the APK or compiling instrumentation does not prove default selection,
+boot behavior or on-device recovery.

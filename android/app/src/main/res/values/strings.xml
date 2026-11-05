@@ -5,4 +5,8 @@
     <string name="settings">Settings</string>
     <string name="connecting">Connecting to photoframe page…</string>
     <string name="window_brightness">Window brightness: %1$d%%</string>
+    <string name="choose_home">Choose Android Home app</string>
+    <string name="android_settings">Android settings / Wi-Fi</string>
+    <string name="retry_transient_message">%1$s Automatic retry in %2$d seconds; Retry page tries now.</string>
+    <string name="retry_permanent_message">%1$s Use Retry page or Settings.</string>
 </resources>

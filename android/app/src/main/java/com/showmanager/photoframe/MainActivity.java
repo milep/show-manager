@@ -4,6 +4,9 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
+import android.content.Intent;
+import android.content.ActivityNotFoundException;
+import android.provider.Settings;
 import android.graphics.Color;
 import android.net.http.SslError;
 import android.os.Bundle;
@@ -28,6 +31,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.webkit.WebMessageCompat;
@@ -54,7 +58,13 @@ public final class MainActivity extends Activity {
     private Runnable loadTimeout;
     private boolean pageAdmitted;
     private boolean loadFailed;
-    private boolean paused;
+    private boolean paused = true;
+    private boolean settingsOpen;
+    private boolean destroyed;
+    private boolean needsLoad;
+    private final PageRetry pageRetry = new PageRetry();
+    private Runnable retryTask;
+    private AlertDialog settingsDialog;
     private ModernBack modernBack;
 
     @Override public void onCreate(Bundle state) {
@@ -108,6 +118,9 @@ public final class MainActivity extends Activity {
     }
 
     private void showSettings() {
+        if (settingsOpen || destroyed) return;
+        settingsOpen = true;
+        suspendPage();
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(24), dp(12), dp(24), 0);
@@ -137,9 +150,25 @@ public final class MainActivity extends Activity {
             @Override public void onStopTrackingTouch(SeekBar bar) { }
         });
         panel.addView(slider);
+        Button chooseHome = new Button(this);
+        chooseHome.setText(R.string.choose_home);
+        chooseHome.setOnClickListener(view -> openAndroidSettings(Settings.ACTION_HOME_SETTINGS));
+        panel.addView(chooseHome);
+        Button androidSettings = new Button(this);
+        androidSettings.setText(R.string.android_settings);
+        androidSettings.setOnClickListener(view -> openAndroidSettings(Settings.ACTION_SETTINGS));
+        panel.addView(androidSettings);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(panel);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Photoframe settings")
-                .setView(panel).setPositiveButton("Open page", null)
+                .setView(scroll).setPositiveButton("Open page", null)
                 .setNegativeButton("Close", null).setNeutralButton("Exit app", (target, which) -> finish()).create();
+        settingsDialog = dialog;
+        dialog.setOnDismissListener(ignored -> {
+            settingsDialog = null;
+            settingsOpen = false;
+            continuePage();
+        });
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             try {
                 PagePolicy policy = new PagePolicy(url.getText().toString());
@@ -147,8 +176,9 @@ public final class MainActivity extends Activity {
                     url.setError("The URL could not be saved.");
                     return;
                 }
+                pageRetry.reset();
+                needsLoad = true;
                 dialog.dismiss();
-                loadPage();
             } catch (IllegalArgumentException error) {
                 url.setError(error.getMessage());
             }
@@ -156,8 +186,33 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    private void openAndroidSettings(String action) {
+        try {
+            startActivity(new Intent(action));
+        } catch (ActivityNotFoundException | SecurityException error) {
+            Toast.makeText(this, "This Android settings screen is unavailable on this device.", Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void loadPage() {
+        pageRetry.reset();
+        cancelRetry();
+        needsLoad = true;
+        continuePage();
+    }
+
+    private void continuePage() {
+        if (paused || settingsOpen || destroyed || isFinishing()) return;
+        if (needsLoad) startLoad();
+        else scheduleRetry();
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void startLoad() {
+        if (paused || settingsOpen || destroyed || isFinishing()) return;
+        needsLoad = false;
+        cancelRetry();
+        pageRetry.loading();
         destroyWeb();
         final PagePolicy policy;
         try {
@@ -240,6 +295,10 @@ public final class MainActivity extends Activity {
                     String url = request.getUrl().toString();
                     if (!"GET".equals(request.getMethod()) || !policy.allowsResource(url) ||
                             request.isForMainFrame() != policy.isPage(url)) {
+                        if (request.isForMainFrame()) {
+                            reader.recordFailure(new FrameHttpClient.Failure("Untrusted page request", false));
+                            handler.post(() -> { if (web == owner) showReadFailure(reader); });
+                        }
                         return blockedResponse(403);
                     }
                     try {
@@ -249,7 +308,7 @@ public final class MainActivity extends Activity {
                         String mime = response.contentType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
                         if ((request.isForMainFrame() && !"text/html".equals(mime)) ||
                                 (!request.isForMainFrame() && "text/html".equals(mime))) {
-                            throw new IOException("Unexpected response type");
+                            throw new FrameHttpClient.Failure("Unexpected response type", false);
                         }
                         Map<String, String> headers = new HashMap<>();
                         headers.put("Cache-Control", "no-store");
@@ -258,9 +317,11 @@ public final class MainActivity extends Activity {
                         return new WebResourceResponse(mime, "UTF-8", 200, "OK", headers,
                                 new ByteArrayInputStream(response.body));
                     } catch (IOException error) {
-                        if (request.isForMainFrame() || !url.endsWith("/api/photoframe/time")) {
+                        if (!(error instanceof FrameHttpClient.Cancelled) &&
+                                (request.isForMainFrame() || !url.endsWith("/api/photoframe/time"))) {
+                            reader.recordFailure(FrameHttpClient.classify(error));
                             handler.post(() -> {
-                                if (web == owner) showFailure("Cannot load the trusted page or its assets. Check the URL, network and TLS certificate, then Retry.");
+                                if (web == owner) showReadFailure(reader);
                             });
                         }
                         return blockedResponse(502);
@@ -275,47 +336,100 @@ public final class MainActivity extends Activity {
                     }
                 }
                 @Override public void onPageFinished(WebView view, String url) {
-                    if (view != web || loadFailed) return;
+                    if (view != web || loadFailed || paused || settingsOpen) return;
+                    if (reader.failure() != null) { showReadFailure(reader); return; }
                     if (!policy.isPage(url)) {
                         showFailure("Unexpected photoframe page URL.");
                         return;
                     }
                     cancelLoadTimeout();
+                    cancelRetry();
+                    pageRetry.reset();
                     recovery.setVisibility(View.GONE);
                     owner.setVisibility(View.VISIBLE);
                     settings.bringToFront();
                 }
                 @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                    if (view == web && request.isForMainFrame()) showFailure("Cannot reach the photoframe page. Check Wi-Fi and the URL, then Retry.");
+                    if (view == web && !paused && !settingsOpen && request.isForMainFrame()) {
+                        if (reader.failure() != null) showReadFailure(reader);
+                        else showFailure("The WebView could not display the photoframe page. Retry or check the WebView provider.");
+                    }
                 }
                 @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
-                    if (view == web && request.isForMainFrame()) showFailure("The photoframe server returned an error. Retry or check the URL.");
+                    // All allowed HTTP reads are intercepted. In particular, the
+                    // synthetic 502 is not evidence of a retryable server status.
+                    if (view == web && !paused && !settingsOpen && request.isForMainFrame()) {
+                        if (reader.failure() != null) showReadFailure(reader);
+                        else showFailure("The photoframe response was blocked. Check the URL and content.");
+                    }
                 }
                 @Override public void onReceivedSslError(WebView view, SslErrorHandler target, SslError error) {
                     target.cancel();
                     if (view == web) showFailure("TLS certificate validation failed. The connection was not allowed.");
                 }
             });
-            loadTimeout = () -> { if (web == owner) showFailure("The page took too long to load. Retry or open Settings."); };
+            loadTimeout = () -> {
+                if (web != owner) return;
+                if (reader.failure() != null) showReadFailure(reader);
+                else if (reader.hasActiveRead()) showFailure("The network read took too long.", true);
+                else showFailure("The WebView took too long to display the page. Retry or check the WebView provider.");
+            };
             handler.postDelayed(loadTimeout, 15000);
             owner.loadUrl(policy.pageUrl);
-            if (paused) { owner.onPause(); owner.pauseTimers(); }
-            else { owner.resumeTimers(); owner.onResume(); }
+            owner.resumeTimers();
+            owner.onResume();
         } catch (RuntimeException error) {
             destroyWeb();
             showFailure("The Android WebView could not start. Check the installed WebView provider.");
         }
     }
 
-    private void showFailure(String message) {
+    private void showReadFailure(FrameHttpClient reader) {
+        FrameHttpClient.Failure failure = reader.failure();
+        boolean retryable = failure != null && failure.retryable;
+        showFailure(retryable ? "Network or server temporarily unavailable." :
+                "The trusted page or its assets were rejected. Check the URL, redirects, content and TLS certificate.", retryable);
+    }
+
+    private void showFailure(String message) { showFailure(message, false); }
+
+    private void showFailure(String message, boolean retryable) {
+        cancelRetry();
+        needsLoad = false;
+        pageRetry.failed(retryable);
         // Invalidate the owner before callbacks can run again, and stop its JS,
         // connections and deadline rather than leaving a hidden active page.
         destroyWeb();
         loadFailed = true;
-        status.setText(message);
+        status.setText(retryable ? getString(R.string.retry_transient_message, message, pageRetry.delayMs() / 1000) :
+                getString(R.string.retry_permanent_message, message));
         retry.setVisibility(View.VISIBLE);
         recovery.setVisibility(View.VISIBLE);
         settings.bringToFront();
+        scheduleRetry();
+    }
+
+    private void scheduleRetry() {
+        if (retryTask != null || !pageRetry.pending() || paused || settingsOpen || destroyed || isFinishing()) return;
+        retryTask = new Runnable() {
+            @Override public void run() {
+                if (retryTask != this) return;
+                retryTask = null;
+                if (!paused && !settingsOpen && !destroyed && pageRetry.pending()) startLoad();
+            }
+        };
+        handler.postDelayed(retryTask, pageRetry.delayMs());
+    }
+
+    private void cancelRetry() {
+        if (retryTask != null) handler.removeCallbacks(retryTask);
+        retryTask = null;
+    }
+
+    private void suspendPage() {
+        cancelRetry();
+        if (web != null) needsLoad = true;
+        destroyWeb();
     }
 
     private void cancelLoadTimeout() {
@@ -338,7 +452,14 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         paused = true;
-        if (web != null) { web.onPause(); web.pauseTimers(); }
+        cancelRetry();
+        if (web != null && web.getVisibility() == View.VISIBLE) {
+            // Keep the healthy document across HOME/onNewIntent. Stop reads and
+            // JS while away, without reloading it on a foreground HOME press.
+            http.pause();
+            web.onPause();
+            web.pauseTimers();
+        } else suspendPage();
         super.onPause();
     }
 
@@ -346,10 +467,14 @@ public final class MainActivity extends Activity {
         super.onResume();
         paused = false;
         applyWindowBrightness(savedBrightness());
-        if (web != null) { web.resumeTimers(); web.onResume(); }
+        if (web != null) { http.resume(); web.resumeTimers(); web.onResume(); }
+        continuePage();
     }
 
     @Override protected void onDestroy() {
+        destroyed = true;
+        cancelRetry();
+        if (settingsDialog != null) settingsDialog.dismiss();
         if (Build.VERSION.SDK_INT >= 33 && modernBack != null) modernBack.close(this);
         destroyWeb();
         super.onDestroy();

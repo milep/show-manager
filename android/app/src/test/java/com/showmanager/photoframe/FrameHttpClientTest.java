@@ -60,6 +60,18 @@ public class FrameHttpClientTest {
                         case "/error":
                             response = "500 Error\r\nContent-Length: 0\r\n\r\n";
                             break;
+                        case "/missing-type":
+                            response = "200 OK\r\nContent-Length: 0\r\n\r\n";
+                            break;
+                        case "/encoded":
+                            response = "200 OK\r\nContent-Type: text/html\r\nContent-Encoding: gzip\r\nContent-Length: 0\r\n\r\n";
+                            break;
+                        case "/not-found":
+                            response = "404 Not Found\r\nContent-Length: 0\r\n\r\n";
+                            break;
+                        case "/unavailable":
+                            response = "503 Unavailable\r\nContent-Length: 0\r\n\r\n";
+                            break;
                         case "/stall":
                             response = "200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1024\r\n\r\n";
                             break;
@@ -106,20 +118,20 @@ public class FrameHttpClientTest {
     }
 
     @Test public void rejectsRedirectWithoutFollowingIt() {
-        assertThrows(IOException.class, () -> client.fetch(origin + "/redirect"));
+        assertFalse(assertThrows(FrameHttpClient.Failure.class, () -> client.fetch(origin + "/redirect")).retryable);
         assertEquals(0, privateRequests.get());
     }
 
     @Test public void rejectsOversizedAndErrorResponses() {
-        assertThrows(IOException.class, () -> client.fetch(origin + "/large"));
-        assertThrows(IOException.class, () -> client.fetch(origin + "/error"));
+        assertFalse(assertThrows(FrameHttpClient.Failure.class, () -> client.fetch(origin + "/large")).retryable);
+        assertTrue(assertThrows(FrameHttpClient.Failure.class, () -> client.fetch(origin + "/error")).retryable);
     }
 
     @Test public void absoluteDeadlineCancelsTricklingResponseHeaders() {
         FrameHttpClient bounded = new FrameHttpClient(250);
         long started = System.nanoTime();
         try {
-            assertThrows(IOException.class, () -> bounded.fetch(origin + "/slow-headers"));
+            assertTrue(assertThrows(FrameHttpClient.Failure.class, () -> bounded.fetch(origin + "/slow-headers")).retryable);
             long elapsedMs = (System.nanoTime() - started) / 1000000L;
             assertTrue("Slow headers retained request for " + elapsedMs + "ms", elapsedMs < 2000);
         } finally {
@@ -128,7 +140,97 @@ public class FrameHttpClientTest {
     }
 
     @Test public void rejectsTruncatedResponsesInsteadOfDisplayingPartialHtml() {
-        assertThrows(IOException.class, () -> client.fetch(origin + "/truncated"));
+        assertFalse(assertThrows(FrameHttpClient.Failure.class, () -> client.fetch(origin + "/truncated")).retryable);
+    }
+
+    @Test public void separatesTransientServerErrorsFromInvalidContentAndClientErrors() {
+        assertTrue(assertThrows(FrameHttpClient.Failure.class, () -> client.fetch(origin + "/unavailable")).retryable);
+        for (String path : new String[] {"/not-found", "/missing-type", "/encoded"}) {
+            assertFalse(path, assertThrows(FrameHttpClient.Failure.class, () -> client.fetch(origin + path)).retryable);
+        }
+    }
+
+    @Test public void connectionRefusalIsRetryableWithoutUsingAnExternalEndpoint() throws IOException {
+        server.close();
+        assertTrue(assertThrows(FrameHttpClient.Failure.class, () -> client.fetch(origin + "/photoframe/")).retryable);
+    }
+
+    @Test public void classifiesOnlyKnownTransportFailuresAsTransientAndNeverTls() {
+        for (IOException error : new IOException[] {new java.net.ConnectException(), new java.net.UnknownHostException(),
+                new java.net.NoRouteToHostException(), new java.net.SocketTimeoutException(), new java.net.SocketException()}) {
+            assertTrue(error.getClass().getName(), FrameHttpClient.classify(error).retryable);
+        }
+        for (IOException error : new IOException[] {new IOException(), new java.io.EOFException(), new java.net.ProtocolException(),
+                new java.net.MalformedURLException(), new javax.net.ssl.SSLHandshakeException("certificate"),
+                new javax.net.ssl.SSLException("TLS"), new java.net.SocketException("wrapped TLS")}) {
+            if ("wrapped TLS".equals(error.getMessage())) error.initCause(new javax.net.ssl.SSLException("certificate"));
+            assertFalse(error.getClass().getName(), FrameHttpClient.classify(error).retryable);
+        }
+    }
+
+    @Test public void policyRejectionCannotBeOverwrittenByCompetingTransientFailure() {
+        FrameHttpClient.Failure transientFailure = new FrameHttpClient.Failure("Offline", true);
+        FrameHttpClient.Failure rejected = new FrameHttpClient.Failure("Redirect", false);
+        client.recordFailure(transientFailure);
+        assertTrue(client.failure().retryable);
+        client.recordFailure(rejected);
+        client.recordFailure(transientFailure);
+        assertSame(rejected, client.failure());
+    }
+
+    @Test public void pausedReaderRejectsReadsAndCanResumeWithoutNewOwner() throws Exception {
+        ExecutorService caller = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> request = caller.submit(() -> assertThrows(FrameHttpClient.Cancelled.class, () -> client.fetch(origin + "/stall")));
+            assertTrue(stalled.tryAcquire(5, TimeUnit.SECONDS));
+            assertTrue(client.hasActiveRead());
+            client.pause();
+            // Old request cancellation remains distinguishable even after resume.
+            client.resume();
+            request.get(5, TimeUnit.SECONDS);
+            assertFalse(client.hasActiveRead());
+            release.release();
+            client.pause();
+            assertThrows(FrameHttpClient.Cancelled.class, () -> client.fetch(origin + "/ok"));
+            assertNull(client.failure());
+            client.resume();
+            assertEquals("text/html; charset=utf-8", client.fetch(origin + "/ok").contentType);
+        } finally {
+            release.release();
+            caller.shutdownNow();
+            assertTrue(caller.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test public void concurrentCloseCancelsExchangeWithoutConcurrentDisconnect() throws Exception {
+        ExecutorService callers = Executors.newFixedThreadPool(3);
+        java.util.concurrent.CountDownLatch closeTogether = new java.util.concurrent.CountDownLatch(1);
+        try {
+            Future<?> request = callers.submit(() -> assertThrows(FrameHttpClient.Cancelled.class,
+                    () -> client.fetch(origin + "/stall")));
+            assertTrue(stalled.tryAcquire(5, TimeUnit.SECONDS));
+            Future<?> firstClose = callers.submit(() -> {
+                assertTrue(closeTogether.await(5, TimeUnit.SECONDS));
+                client.close();
+                return null;
+            });
+            Future<?> secondClose = callers.submit(() -> {
+                assertTrue(closeTogether.await(5, TimeUnit.SECONDS));
+                client.close();
+                return null;
+            });
+            closeTogether.countDown();
+            firstClose.get(5, TimeUnit.SECONDS);
+            secondClose.get(5, TimeUnit.SECONDS);
+            request.get(5, TimeUnit.SECONDS);
+            assertFalse(client.hasActiveRead());
+        } finally {
+            closeTogether.countDown();
+            client.close();
+            release.release();
+            callers.shutdownNow();
+            assertTrue(callers.awaitTermination(5, TimeUnit.SECONDS));
+        }
     }
 
     @Test public void cancelsAnInFlightReadWhenItsWebViewOwnerCloses() throws Exception {

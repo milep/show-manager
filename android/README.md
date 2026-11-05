@@ -30,8 +30,8 @@ the actual Gradle/JVM paths and filesystem, not just environment-variable string
 ## Build and verify the debug APK
 
 ```sh
-./scripts/android-gradle.sh :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:verifyDebugApk
-./scripts/android-gradle.sh :app:assembleDebugAndroidTest
+./scripts/android-gradle.sh --offline :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:verifyDebugApk
+./scripts/android-gradle.sh --offline :app:assembleDebugAndroidTest
 sha256sum android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -47,8 +47,20 @@ The fragment stays local to the WebView, so the existing Pi gateway needs no cha
 Version 0.1.1+ is required for same-origin image loading; older wrapper CSP blocks
 images even if the webpage allows them.
 
-A persistent Settings button and Android Back open settings; Exit app closes the
-normal launchable app. This is not device-owner kiosk mode.
+A persistent Settings button and Android Back open native settings. **Choose Android
+Home app** opens the system Home selector; **Android settings / Wi-Fi** opens system
+settings. Unavailable/blocked screens show a native error instead of crashing. These
+controls are physical/native only, never webpage bridge capabilities. Exit app is
+useful for a normal launch, but is **not** an escape from a selected default Home.
+This is not device-owner kiosk mode.
+
+Version 0.1.2 (code 3) also advertises Android HOME, separately from the normal
+LAUNCHER entry. Select **Show Manager Frame** in Android's default Home settings
+only after checking native recovery. `singleTask` keeps HOME delivery on the existing
+Activity; pressing Home does not create another reader/retry owner or reload a healthy
+page. Android, not a boot receiver or background watchdog, starts the selected Home.
+Frameo remains installed and unchanged. Sleep scheduling, updater/beta settings and
+root configuration are not managed by this app.
 Brightness can also be changed in native settings when the network/page is unavailable.
 Only this window's brightness changes; leaving the app restores Android's normal
 window behavior. Fullscreen and keep-awake apply while this app is foreground.
@@ -72,7 +84,23 @@ failure or destruction. An independent watchdog disconnects requests at the
 8-second deadline, including trickling response headers. Platform resolver/cancellation
 behavior still needs physical validation; it is not a process-level hard kill.
 Failed pages are destroyed, not merely hidden, so their JavaScript cannot resume
-or re-admit stale callbacks. File/content URLs, cookies, embedded frames, downloads
+or re-admit stale callbacks. Transient GET failures (DNS/connect/socket/deadline,
+HTTP 500/502/503/504) retry unattended after 5, 10, 20, 40, then at most 60 seconds
+between attempts, indefinitely while foreground. Errors and the next delay stay
+visible; Retry page tries immediately. Success/manual load resets the backoff.
+Invalid URLs, redirects, TLS/certificate rejection, malformed/truncated/oversized
+responses, wrong content types and WebView/provider failures require native recovery;
+they never automatically retry. The WebView's synthetic blocked-response 502 cannot
+reclassify a native policy rejection. Existing time-poll failures still leave a
+healthy page visible.
+
+One main-thread Handler retry is cancelled on manual load, settings, pause, success
+and destruction. Settings destroy the page; closing settings reloads it if needed
+or resumes a pending retry. Pausing retains a healthy document but suspends its JS
+and HTTP reads, cancelling in-flight reads; it resumes without reloading. Incomplete
+loads are destroyed and restarted only on return. No retry/read churn runs behind
+native settings or while paused. Automatic recovery only re-reads GET content: it
+never replays brightness writes. File/content URLs, cookies, embedded frames, downloads
 and arbitrary navigation are not supported. HTTP deliberately trusts the home LAN;
 it cannot protect against network-injected content.
 
@@ -105,11 +133,35 @@ network/TLS failure/retry on the P200's actual WebView. JVM tests and an APK bui
 do not establish those device behaviors. Webpage deployment is also separate:
 the served page must include the brightness bridge UI for the webpage slider to work.
 
+### Home/recovery physical acceptance and rollback
+
+Installation, changing default Home and rebooting each require approved device
+validation; a build alone proves none of them. On the P200:
+
+- Before selecting Home, check Settings/Back, both Android-settings buttons, Wi-Fi
+  recovery and the system Home selector. Confirm Frameo is still an available Home.
+- Select Show Manager Frame as Home; press Home repeatedly on a healthy page and
+  confirm it stays healthy without reloading. Verify URL/brightness persistence.
+- With the endpoint or Wi-Fi temporarily unavailable, check the visible automatic
+  retry, restore connectivity, and verify touch-free recovery. Repeat from an approved
+  reboot/cold startup with the device's existing sleep schedule unchanged.
+- Check a redirect, invalid content, invalid certificate and invalid URL remain visible
+  without automatic retry. Check manual Retry and URL correction still work.
+- Leave for Android settings during retry; confirm no background attempts and that
+  recovery resumes on return. Recheck the native brightness bridge/backlight.
+
+Rollback: use Settings → Choose Android Home app (or Android settings → Home/default
+apps) and choose Frameo/the previous Home. Verify Home returns there before removing
+or replacing this APK. Do not disable/uninstall Frameo or clear app data. Preserve the
+signing key/preferences; installing an older version may require a separately approved
+downgrade rather than uninstalling. Retain a known-good APK before rollout.
+
 ### Device-only failure-lifecycle regression
 
 The SDK-framework instrumentation test uses only a loopback HTTP fixture. It
-checks that failure destroys/removes the WebView owner, cancels its HTTP reader
-and load timer, and ignores late page callbacks. It temporarily changes the
+checks transient startup recovery, backoff reset/manual retry, timer cancellation
+across settings/pause/destroy, healthy HOME delivery, permanent-policy classification
+and stale callbacks after owner disposal. It temporarily changes the
 wrapper's page URL and restores it in teardown; it does not change brightness.
 It must be executed only during approved frame validation, with the normal app
 installed, not as a build step. The test APK is
