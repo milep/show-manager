@@ -82,4 +82,6 @@ without reload. Stale owners cannot restore a failed page or alter the current t
 See the [Android README](../android/README.md#homerecovery-physical-acceptance-and-rollback)
 for default-Home selection, physical offline-start acceptance and rollback to Frameo.
 Building the APK or compiling instrumentation does not prove default selection,
-boot behavior or on-device recovery.
+boot behavior or on-device recovery. The current P200 firmware clears the Home
+choice at boot; see the README's P200 limitation before treating HOME selection as
+a boot-start solution.

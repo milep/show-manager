@@ -61,6 +61,14 @@ Activity; pressing Home does not create another reader/retry owner or reload a h
 page. Android, not a boot receiver or background watchdog, starts the selected Home.
 Frameo remains installed and unchanged. Sleep scheduling, updater/beta settings and
 root configuration are not managed by this app.
+
+**P200 limitation:** firmware `D101_P200_20260904` does not retain the chosen Home
+across reboot. Its boot path adds the obsolete Frameo Home component
+`net.frameo.frame/.ui.activities.AFirstScreen`, then rejects it as missing and
+shows Android's Home chooser. HOME registration alone is therefore not a working
+boot-start solution on this firmware. Keep Frameo and recovery access available
+while investigating the boot override; do not disable updater packages blindly.
+
 Brightness can also be changed in native settings when the network/page is unavailable.
 Only this window's brightness changes; leaving the app restores Android's normal
 window behavior. Fullscreen and keep-awake apply while this app is foreground.
