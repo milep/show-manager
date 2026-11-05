@@ -58,16 +58,24 @@ Version 0.1.2 (code 3) also advertises Android HOME, separately from the normal
 LAUNCHER entry. Select **Show Manager Frame** in Android's default Home settings
 only after checking native recovery. `singleTask` keeps HOME delivery on the existing
 Activity; pressing Home does not create another reader/retry owner or reload a healthy
-page. Android, not a boot receiver or background watchdog, starts the selected Home.
-Frameo remains installed and unchanged. Sleep scheduling, updater/beta settings and
-root configuration are not managed by this app.
+page. Android starts the selected Home. Frameo remains installed and unchanged.
+Sleep scheduling, updater/beta settings and root configuration are not managed by
+this app.
 
 **P200 limitation:** firmware `D101_P200_20260904` does not retain the chosen Home
 across reboot. Its boot path adds the obsolete Frameo Home component
 `net.frameo.frame/.ui.activities.AFirstScreen`, then rejects it as missing and
 shows Android's Home chooser. HOME registration alone is therefore not a working
-boot-start solution on this firmware. Keep Frameo and recovery access available
-while investigating the boot override; do not disable updater packages blindly.
+boot-start solution on this firmware. Keep Frameo and recovery access available;
+do not disable updater packages blindly.
+
+Version 0.1.3 (code 4) adds a small post-boot fallback for the P200's Android 6/API23:
+a non-exported receiver accepts the protected system `BOOT_COMPLETED` broadcast
+and explicitly opens the existing singleTask Activity once. It does not repair or
+persist the Home choice, and has no background watchdog. The app must have been
+opened once and must not be force-stopped or disabled. On this P200 the fallback
+opens the wrapper despite the firmware's Home reset, without an ADB launch command
+or the Pi schedule. Modern Android background Activity launch support is not promised.
 
 Brightness can also be changed in native settings when the network/page is unavailable.
 Only this window's brightness changes; leaving the app restores Android's normal
@@ -152,7 +160,8 @@ validation; a build alone proves none of them. On the P200:
   confirm it stays healthy without reloading. Verify URL/brightness persistence.
 - With the endpoint or Wi-Fi temporarily unavailable, check the visible automatic
   retry, restore connectivity, and verify touch-free recovery. Repeat from an approved
-  reboot/cold startup with the device's existing sleep schedule unchanged.
+  reboot/cold startup with the device's existing sleep schedule unchanged. Confirm
+  the boot fallback opens the wrapper without ADB even if Home selection resets.
 - Check a redirect, invalid content, invalid certificate and invalid URL remain visible
   without automatic retry. Check manual Retry and URL correction still work.
 - Leave for Android settings during retry; confirm no background attempts and that
@@ -163,6 +172,8 @@ apps) and choose Frameo/the previous Home. Verify Home returns there before remo
 or replacing this APK. Do not disable/uninstall Frameo or clear app data. Preserve the
 signing key/preferences; installing an older version may require a separately approved
 downgrade rather than uninstalling. Retain a known-good APK before rollout.
+Choosing Frameo alone does not disable the wrapper's boot fallback; force-stop the
+wrapper in Android settings to stop boot launch until it is opened again.
 
 ### Device-only failure-lifecycle regression
 
@@ -183,8 +194,13 @@ adb -s 192.168.68.129:5555 shell am instrument -w \
   com.showmanager.photoframe.test/android.test.InstrumentationTestRunner
 ```
 
-Compiling this test does not establish that it passes on the device. No emulator
-or additional testing-library runtime is needed; it uses the API23 framework runner.
+`BootReceiverTest` uses the same framework runner with a capturing Context: it checks
+boot dispatch, ignored inputs, launch rejection and manifest registration without
+opening the Activity or writing preferences. Select that class instead for focused
+receiver checks; it does not simulate actual system boot delivery.
+
+Compiling these tests does not establish that they pass on the device. No emulator
+or additional testing-library runtime is needed; they use the API23 framework runner.
 
 ## Pinned tools
 

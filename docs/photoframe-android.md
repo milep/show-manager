@@ -64,11 +64,17 @@ build establish behavior on the P200.
 ## Android Home and offline startup
 
 The wrapper (0.1.2+) can be chosen as Android's default Home while keeping its normal
-launcher entry. It uses one `singleTask` Activity, not a boot receiver/background
-watchdog. Native Settings/Back expose **Choose Android Home app** and **Android
-settings / Wi-Fi**, including when the page is unavailable; Exit alone is not Home
-recovery. The webpage cannot invoke these controls. Frameo, the device's sleep
-schedule, updater settings and root state are left untouched.
+launcher entry. It uses one `singleTask` Activity. Version 0.1.3 adds a non-exported
+receiver for protected system `BOOT_COMPLETED`, explicitly opening that Activity
+once on the P200's Android 6/API23. This is a post-boot launch fallback, not a Home
+default repair or a background watchdog. The app must have been opened once and
+must not be force-stopped or disabled; modern Android background launch support is
+not promised.
+
+Native Settings/Back expose **Choose Android Home app** and **Android settings /
+Wi-Fi**, including when the page is unavailable; Exit alone is not Home recovery.
+The webpage cannot invoke these controls. Frameo, the device's sleep schedule,
+updater settings and root state are left untouched.
 
 Only transient safe GET read failures automatically retry: known network failures,
 the owned HTTP deadline and HTTP 500/502/503/504. Backoff is 5/10/20/40/60 seconds,
@@ -83,5 +89,6 @@ See the [Android README](../android/README.md#homerecovery-physical-acceptance-a
 for default-Home selection, physical offline-start acceptance and rollback to Frameo.
 Building the APK or compiling instrumentation does not prove default selection,
 boot behavior or on-device recovery. The current P200 firmware clears the Home
-choice at boot; see the README's P200 limitation before treating HOME selection as
-a boot-start solution.
+choice at boot, so persistent HOME selection is unreliable. The explicit post-boot
+launch opens the wrapper on this P200 independently of that choice, network ADB and
+the Pi schedule; see the README's P200 limitation and recovery steps.
