@@ -89,6 +89,6 @@ See the [Android README](../android/README.md#homerecovery-physical-acceptance-a
 for default-Home selection, physical offline-start acceptance and rollback to Frameo.
 Building the APK or compiling instrumentation does not prove default selection,
 boot behavior or on-device recovery. The current P200 firmware clears the Home
-choice at boot, so persistent HOME selection is unreliable. Actual boot acceptance
-of the explicit launch fallback is still pending; see the README's P200 limitation
-and recovery steps.
+choice at boot, so persistent HOME selection is unreliable. The explicit post-boot
+launch opens the wrapper on this P200 independently of that choice, network ADB and
+the Pi schedule; see the README's P200 limitation and recovery steps.

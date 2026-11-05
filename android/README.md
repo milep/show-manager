@@ -73,8 +73,9 @@ Version 0.1.3 (code 4) adds a small post-boot fallback for the P200's Android 6/
 a non-exported receiver accepts the protected system `BOOT_COMPLETED` broadcast
 and explicitly opens the existing singleTask Activity once. It does not repair or
 persist the Home choice, and has no background watchdog. The app must have been
-opened once and must not be force-stopped or disabled. Actual boot acceptance is
-still pending; modern Android background Activity launch support is not promised.
+opened once and must not be force-stopped or disabled. On this P200 the fallback
+opens the wrapper despite the firmware's Home reset, without an ADB launch command
+or the Pi schedule. Modern Android background Activity launch support is not promised.
 
 Brightness can also be changed in native settings when the network/page is unavailable.
 Only this window's brightness changes; leaving the app restores Android's normal
