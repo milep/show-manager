@@ -67,7 +67,7 @@ describe("ambiguous local ADB transport failures preserve scheduler ordering", (
     const scheduler = new YoutubeQueueScheduler(f.store, controller);
     const load = vi.spyOn(f.store, "loadPippalotToQueue");
     try {
-      const rejected = expect(scheduler.control("start-pippalot")).rejects.toThrow(failure === "timeout" ? "timed out" : "transport lost");
+      const rejected = expect(scheduler.control("start-pippalot")).rejects.toThrow(failure === "timeout" ? "reason=ssh-timeout" : "reason=ssh-exit");
       await vi.advanceTimersByTimeAsync(12_000);
       expect(failedSignal!.aborted).toBe(false); expect(events).toEqual(["local-closed"]);
       const following = followup === "off" ? scheduler.control("pause-tv-off") : scheduler.togglePower();
@@ -127,7 +127,7 @@ process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);
     const controller = new AdbYoutubeController(makeConfig(f.paths.root), run);
     const scheduler = new YoutubeQueueScheduler(f.store, controller);
     try {
-      const rejected = expect(scheduler.control("start-pippalot")).rejects.toThrow("fixture transport lost");
+      const rejected = expect(scheduler.control("start-pippalot")).rejects.toThrow("phase=connect reason=ssh-exit");
       await failed; await vi.advanceTimersByTimeAsync(0);
       expect(failedSignal!.aborted).toBe(false);
       const toggle = scheduler.togglePower();

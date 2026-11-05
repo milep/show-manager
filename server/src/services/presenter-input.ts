@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { z } from "zod";
+import { adbCommandFailure, TvPreparationError } from "./adb-youtube-controller.js";
 import { presenterReaderSource } from "./presenter-reader-source.js";
 import type { YoutubeQueueScheduler } from "./youtube-queue-scheduler.js";
 
@@ -23,8 +24,28 @@ function shellEscape(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
+function failureDetail(error: unknown): string {
+  if (error instanceof TvPreparationError) return `tv-preparation phase=${error.phase} failure=${error.failure}`;
+  // Exact application messages only. Runner errors can include arbitrary stderr.
+  const message = error instanceof Error ? error.message : "";
+  switch (message) {
+    case "Pippalot playlist is not cached.": return "pippalot-not-cached";
+    case "Pippalot playlist is empty.": return "pippalot-empty";
+    case "TV power state is unknown.": return "power-unknown";
+    case "TV power did not become stable.": return "power-unstable";
+    case "TV did not report asleep.": return "sleep-not-verified";
+    case "TV readiness deadline exceeded.": return "tv-deadline-exceeded";
+    case "TV operation cancelled.":
+    case "TV start superseded.":
+    case "Presenter disconnected or stopped.":
+    case "Scheduler stopped.": return "cancelled";
+    default: return adbCommandFailure(error);
+  }
+}
+
 export class PresenterInput {
   private enabled = false;
+  private actionSequence = 0;
   private child: ChildProcessWithoutNullStreams | null = null;
   private reconnect: NodeJS.Timeout | null = null;
   private retire: (() => void) | null = null;
@@ -115,15 +136,35 @@ export class PresenterInput {
       if (off && offPending) {
         lastAction.set(action, now);
         this.scheduler.cancelPresenterPreparation(() => accepting && this.enabled && fresh(at), lifetime.signal);
+        console.info("Presenter action coalesced: action=pause-tv-off.");
         return;
       }
       if (!off && pending >= 16) return;
       lastAction.set(action, now);
       if (off) offPending = true;
       else pending += 1;
-      // Check again inside scheduler ordering: queued presses expire on disconnect/stop.
-      void this.scheduler.control(action, () => accepting && this.enabled && fresh(at), lifetime.signal)
-        .catch(() => console.warn("Presenter playback control failed."))
+      const id = ++this.actionSequence;
+      const acceptedAt = performance.now();
+      console.info(`Presenter action accepted: id=${id} action=${action}.`);
+      const stillValid = () => accepting && this.enabled && fresh(at);
+      const report = (outcome: string, detail?: string) => {
+        const durationMs = Math.max(0, Math.round(performance.now() - acceptedAt));
+        const message = `Presenter action settled: id=${id} action=${action} outcome=${outcome} durationMs=${durationMs}`;
+        if (detail) console.warn(`${message} reason=${detail}`);
+        else console.info(message);
+      };
+      void this.scheduler.control(action, stillValid, lifetime.signal)
+        .then((result) => {
+          // Tick launch failures intentionally resolve so pending items can retry.
+          // The result belongs to this control, not mutable scheduler status.
+          if (result.playbackError) report("failed", `queue-playback ${failureDetail(new Error(result.playbackError))}`);
+          else report(result.outcome);
+        }, (error: unknown) => {
+          const detail = failureDetail(error);
+          const cancelled = detail === "cancelled" || detail === "command-cancelled"
+            || (error instanceof TvPreparationError && error.failure === "cancelled");
+          report(cancelled ? "cancelled" : "failed", detail);
+        })
         .finally(() => {
           if (off) offPending = false;
           else pending -= 1;

@@ -4,6 +4,7 @@ import type { AdbYoutubeController } from "./adb-youtube-controller.js";
 import type { AddYoutubeMediaInput, YoutubeStore } from "./youtube-store.js";
 
 export type PresenterAction = "play" | "pause" | "next" | "start-pippalot" | "pause-tv-off";
+export type PresenterControlResult = { outcome: "completed" | "ignored"; playbackError: string | null };
 
 const STARTUP_GRACE_MS = 15_000;
 const PLAYBACK_STATUS_CACHE_MS = 3_000;
@@ -71,7 +72,7 @@ export class YoutubeQueueScheduler {
     if (stillValid() && !lifetime.aborted) this.cancelPreparations();
   }
 
-  control(action: PresenterAction, stillValid: () => boolean = () => true, lifetime?: AbortSignal): Promise<void> {
+  control(action: PresenterAction, stillValid: () => boolean = () => true, lifetime?: AbortSignal): Promise<PresenterControlResult> {
     if (action === "start-pippalot" || action === "pause-tv-off") {
       // Off enters immediately to supersede prep; its own serialized body may
       // wait longer than frame freshness while the cancelled child drains.
@@ -83,16 +84,18 @@ export class YoutubeQueueScheduler {
       lifetime?.addEventListener("abort", cancel, { once: true });
       this.tvOperations.add(controller);
       if (action === "start-pippalot") this.preparations.add(controller);
-      return this.serialize(async () => {
+      return this.serialize(async (): Promise<PresenterControlResult> => {
         // Freshness applies at entry only. Lifetime cancellation remains active
         // throughout preparation; a valid 30s wake is not a stale input frame.
-        if (action === "start-pippalot" ? !stillValid() : !offAccepted) return;
+        if (action === "start-pippalot" ? !stillValid() : !offAccepted) return { outcome: "ignored", playbackError: null };
         controller.signal.throwIfAborted();
         if (action === "start-pippalot") {
           await this.adbYoutubeController.prepareYoutube(controller.signal);
           controller.signal.throwIfAborted();
           this.preparations.delete(controller); // synchronous queue commit boundary
           await this.commitPippalot(false);
+          // Capture this tick before another serialized operation can change status.
+          return { outcome: "completed", playbackError: this.lastError };
         } else {
           const power = await this.adbYoutubeController.getPowerState(controller.signal);
           controller.signal.throwIfAborted();
@@ -100,6 +103,7 @@ export class YoutubeQueueScheduler {
           this.store.setAutomationPaused(true);
           await this.adbYoutubeController.sleepAndVerify(controller.signal);
           this.lastError = null;
+          return { outcome: "completed", playbackError: null };
         }
       }).catch((error: unknown) => {
         this.lastError = error instanceof Error ? error.message : "Presenter TV action failed.";
@@ -110,8 +114,8 @@ export class YoutubeQueueScheduler {
         lifetime?.removeEventListener("abort", cancel);
       });
     }
-    return this.serialize(async () => {
-      if (!stillValid() || lifetime?.aborted) return;
+    return this.serialize(async (): Promise<PresenterControlResult> => {
+      if (!stillValid() || lifetime?.aborted) return { outcome: "ignored", playbackError: null };
       if (action === "pause") {
         await this.adbYoutubeController.pause();
         this.store.setAutomationPaused(true);
@@ -123,6 +127,7 @@ export class YoutubeQueueScheduler {
         this.store.markCurrentCompleted();
         await this.runTick();
       }
+      return { outcome: "completed", playbackError: action === "next" ? this.lastError : null };
     });
   }
 

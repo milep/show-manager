@@ -4,8 +4,9 @@ import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PresenterInput } from "../server/src/services/presenter-input";
+import { TvPreparationError } from "../server/src/services/adb-youtube-controller";
 import { presenterReaderSource } from "../server/src/services/presenter-reader-source";
-import type { PresenterAction, YoutubeQueueScheduler } from "../server/src/services/youtube-queue-scheduler";
+import type { PresenterAction, PresenterControlResult, YoutubeQueueScheduler } from "../server/src/services/youtube-queue-scheduler";
 
 class ReaderFixture extends EventEmitter {
   stdin = new PassThrough();
@@ -23,15 +24,22 @@ function frame(action: PresenterAction, extra: Record<string, unknown> = {}): st
   return JSON.stringify({ type: "hasacool", version: 1, action, at: Date.now(), ...extra }) + "\n";
 }
 
-async function fixture(control?: (action: PresenterAction, guard: () => boolean) => Promise<void>) {
+async function fixture(control?: (action: PresenterAction, guard: () => boolean) => Promise<PresenterControlResult | void>) {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-06-01T12:00:00Z"));
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  vi.spyOn(console, "info").mockImplementation(() => undefined);
   const readers: ReaderFixture[] = [];
   const actions: string[] = [];
-  const scheduler = { control: vi.fn(control ?? (async (action, guard) => {
-    if (guard()) actions.push(action);
-  })) };
+  const scheduler = { control: vi.fn(async (action: PresenterAction, guard: () => boolean): Promise<PresenterControlResult> => {
+    let admitted = false;
+    const observeGuard = () => { admitted = guard(); return admitted; };
+    if (control) {
+      const result = await control(action, observeGuard);
+      if (result) return result;
+    } else if (observeGuard()) actions.push(action);
+    return { outcome: admitted ? "completed" : "ignored", playbackError: null };
+  }) };
   const spawn = vi.fn((_args: string[]) => {
     const reader = new ReaderFixture();
     readers.push(reader);
@@ -67,6 +75,90 @@ describe("HASACOOL Pi reader (Python standard library, synthetic fixtures)", () 
 });
 
 describe("PresenterInput host stream", () => {
+  it("journals accepted action, duration and static preparation failure without dumping the cause", async () => {
+    const secret = "private-command-token";
+    const f = await fixture(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 125));
+      throw new TvPreparationError("stable-power", "remote-adb-timeout", new Error(secret.repeat(1000)));
+    });
+    try {
+      f.readers[0]!.stdout.write(frame("start-pippalot"));
+      expect(console.info).toHaveBeenCalledWith("Presenter action accepted: id=1 action=start-pippalot.");
+      await vi.advanceTimersByTimeAsync(125);
+      expect(console.warn).toHaveBeenCalledExactlyOnceWith(
+        "Presenter action settled: id=1 action=start-pippalot outcome=failed durationMs=125 reason=tv-preparation phase=stable-power failure=remote-adb-timeout",
+      );
+      expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain(secret);
+      expect(f.spawn).toHaveBeenCalledTimes(1);
+    } finally { await f.cleanup(); }
+  });
+
+  it.each([
+    ["ssh timed out.", "ssh-timeout"],
+    ["ssh exited with 1. " + "sensitive-prefix".repeat(1000) + "\nsubprocess.TimeoutExpired: private command", "remote-adb-timeout"],
+    ["ssh exited with 255. private stderr", "ssh-exit"],
+    ["arbitrary private provider payload\n" + "secret".repeat(1000), "command-failed"],
+    ["Pippalot playlist is empty.", "pippalot-empty"],
+    ["Pippalot playlist is not cached.", "pippalot-not-cached"],
+  ])("classifies control failure without logging its raw text (case %#)", async (message, reason) => {
+    const f = await fixture(async () => { throw new Error(message); });
+    try {
+      f.readers[0]!.stdout.write(frame("pause"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(console.warn).toHaveBeenCalledExactlyOnceWith(
+        `Presenter action settled: id=1 action=pause outcome=failed durationMs=0 reason=${reason}`,
+      );
+    } finally { await f.cleanup(); }
+  });
+
+  it("records completion and ignored entry-expired actions distinctly", async () => {
+    let complete = () => {};
+    const f = await fixture((_action, guard) => new Promise((resolve) => {
+      complete = () => { guard(); resolve(); };
+    }));
+    try {
+      f.readers[0]!.stdout.write(frame("play"));
+      complete(); await vi.advanceTimersByTimeAsync(0);
+      expect(console.info).toHaveBeenCalledWith("Presenter action settled: id=1 action=play outcome=completed durationMs=0");
+      f.readers[0]!.stdout.write(frame("next"));
+      await vi.advanceTimersByTimeAsync(2001);
+      complete(); await vi.advanceTimersByTimeAsync(0);
+      expect(console.info).toHaveBeenCalledWith("Presenter action settled: id=2 action=next outcome=ignored durationMs=2001");
+      expect(console.warn).not.toHaveBeenCalled();
+    } finally { await f.cleanup(); }
+  });
+
+  it("records the playback failure returned by this control without reading shared scheduler status", async () => {
+    const f = await fixture(async () => ({ outcome: "completed", playbackError: "ssh timed out." }));
+    try {
+      f.readers[0]!.stdout.write(frame("start-pippalot"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(console.warn).toHaveBeenCalledExactlyOnceWith(
+        "Presenter action settled: id=1 action=start-pippalot outcome=failed durationMs=0 reason=queue-playback ssh-timeout",
+      );
+    } finally { await f.cleanup(); }
+  });
+
+  it("journals cancellation only after the scheduler has finished draining, without replay", async () => {
+    let rejectControl = () => {};
+    const f = await fixture(() => new Promise((_resolve, reject) => {
+      rejectControl = () => reject(new TvPreparationError("wake", "cancelled", new Error("private child diagnostics")));
+    }));
+    try {
+      f.readers[0]!.stdout.write(frame("start-pippalot"));
+      const signal = (f.scheduler.control.mock.calls[0] as unknown as [string, () => boolean, AbortSignal])[2];
+      f.readers[0]!.stdout.emit("end");
+      expect(signal.aborted).toBe(true);
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(console.warn).not.toHaveBeenCalled();
+      rejectControl(); await vi.advanceTimersByTimeAsync(0);
+      expect(console.warn).toHaveBeenCalledExactlyOnceWith(
+        "Presenter action settled: id=1 action=start-pippalot outcome=cancelled durationMs=11000 reason=tv-preparation phase=wake failure=cancelled",
+      );
+      expect(f.scheduler.control).toHaveBeenCalledTimes(1);
+    } finally { await f.cleanup(); }
+  });
+
   it("waits the full initial lease window and cancels it on stop", async () => {
     vi.useFakeTimers();
     const control = vi.fn();

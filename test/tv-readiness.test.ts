@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { YoutubeQueueScheduler } from "../server/src/services/youtube-queue-scheduler";
 import { YoutubeStore } from "../server/src/services/youtube-store";
-import { AdbYoutubeController, nativeYoutubeForeground, parseTvPowerState } from "../server/src/services/adb-youtube-controller";
+import { AdbYoutubeController, nativeYoutubeForeground, parseTvPowerState, TvPreparationError } from "../server/src/services/adb-youtube-controller";
 import type { CommandRunner } from "../server/src/services/run-command";
 import { makeConfig, makeTempPaths } from "./test-helpers";
 import { tclDozingPower } from "./tcl-adb-fixtures";
@@ -55,6 +55,134 @@ function fixture(initial = "Awake") {
 }
 
 describe("TCL explicit power and native YouTube preparation", () => {
+  it("retains a watchdog failure at 25s when the shared deadline fires during quarantine, settling at 36s", async () => {
+    vi.useFakeTimers();
+    const f = fixture("Dozing");
+    const normal = vi.mocked(f.run).getMockImplementation()!;
+    let commandSignal: AbortSignal | undefined;
+    const cause = new Error("ssh exited with 1. private traceback\nsubprocess.TimeoutExpired: private adb launch");
+    vi.mocked(f.run).mockImplementation((command, args, options) => {
+      if (!args.at(-1)!.includes("'start'")) return normal(command, args, options);
+      commandSignal = options?.signal;
+      return new Promise((_resolve, reject) => { setTimeout(() => reject(cause), 5_000); });
+    });
+    let settled = false;
+    const result = f.controller.prepareYoutube().catch((error: unknown) => { settled = true; return error; });
+    await vi.advanceTimersByTimeAsync(19_999);
+    f.setPower("Awake"); await vi.advanceTimersByTimeAsync(5_001);
+    expect(commandSignal?.aborted).toBe(false); expect(settled).toBe(false); // command rejected at 25s
+    const count = vi.mocked(f.run).mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(commandSignal?.aborted).toBe(true); expect(settled).toBe(false); // shared deadline at 30s
+    await vi.advanceTimersByTimeAsync(5_999);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await result).toMatchObject({
+      phase: "native-launch", failure: "remote-adb-timeout",
+      message: "TV preparation failed: phase=native-launch reason=remote-adb-timeout.",
+      cause: { cause },
+    });
+    expect(f.run).toHaveBeenCalledTimes(count);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    ["ssh timed out.", "ssh-timeout"],
+    ["ssh exited with 1. private traceback\nsubprocess.TimeoutExpired: private adb target", "remote-adb-timeout"],
+  ])("parent abort during an existing failure drain preserves the root cause (case %#)", async (message, failure) => {
+    vi.useFakeTimers();
+    const f = fixture(); const parent = new AbortController();
+    vi.mocked(f.run).mockRejectedValueOnce(new Error(message));
+    let settled = false;
+    const result = f.controller.prepareYoutube(parent.signal).catch((error: unknown) => { settled = true; return error; });
+    await vi.advanceTimersByTimeAsync(1_000);
+    parent.abort(new Error("private Off or disconnect intent"));
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await result).toMatchObject({
+      phase: "connect", failure,
+      message: `TV preparation failed: phase=connect reason=${failure}.`,
+    });
+    expect(f.run).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    ["ssh timed out.", "ssh-timeout"],
+    ["ssh exited with 1. " + "private-traceback-prefix".repeat(1000)
+      + "\nsubprocess.TimeoutExpired: Command 'private adb target dumpsys power' timed out after 5 seconds", "remote-adb-timeout"],
+    ["ssh exited with 255. private stderr", "ssh-exit"],
+  ])("identifies initial power-command failure safely after unchanged remote drain (case %#)", async (message, reason) => {
+    vi.useFakeTimers();
+    const f = fixture();
+    const cause = new Error(message);
+    vi.mocked(f.run).mockResolvedValueOnce({ stdout: "", stderr: "" }).mockRejectedValueOnce(cause);
+    let settled = false;
+    const result = f.controller.prepareYoutube().catch((error: unknown) => { settled = true; return error; });
+    await vi.advanceTimersByTimeAsync(10_999);
+    expect(settled).toBe(false);
+    expect(f.calls).toHaveLength(0); // Mocked connect/power calls bypass fixture recording.
+    expect(f.run).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    const error = await result;
+    expect(error).toBeInstanceOf(TvPreparationError);
+    expect(error).toMatchObject({
+      phase: "stable-power", failure: reason, cause,
+      message: `TV preparation failed: phase=stable-power reason=${reason}.`,
+    });
+    expect(f.run).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("identifies native launch rejection without publishing its output", async () => {
+    const f = fixture();
+    f.setLaunch("Error: unable to resolve Intent private-device-payload");
+    await expect(f.controller.prepareYoutube()).rejects.toMatchObject({
+      phase: "native-launch", failure: "native-launch-rejected",
+      message: "TV preparation failed: phase=native-launch reason=native-launch-rejected.",
+    });
+    expect(f.calls.filter((call) => call.includes("'start'"))).toHaveLength(1);
+    expect(f.calls.some((call) => call.includes("'window'"))).toBe(false);
+  });
+
+  it.each([
+    ["wake", "KEYCODE_WAKEUP"], ["native-launch", "'start'"], ["focus", "'window'"],
+  ])("cancellation during %s retains command close plus 11s drain before reporting safe failure", async (phase, marker) => {
+    vi.useFakeTimers();
+    const f = fixture(phase === "wake" ? "Asleep" : "Awake");
+    const normal = vi.mocked(f.run).getMockImplementation()!;
+    let active = false;
+    vi.mocked(f.run).mockImplementation((command, args, options) => {
+      if (!args.at(-1)!.includes(marker)) return normal(command, args, options);
+      active = true;
+      return new Promise((_resolve, reject) => {
+        options!.signal!.addEventListener("abort", () => {
+          setTimeout(() => { active = false; reject(new Error("private cancelled child output")); }, 250);
+        }, { once: true });
+      });
+    });
+    const parent = new AbortController();
+    let settled = false;
+    const result = f.controller.prepareYoutube(parent.signal).catch((error: unknown) => { settled = true; return error; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(active).toBe(true);
+    parent.abort(new Error("private cancellation reason"));
+    await vi.advanceTimersByTimeAsync(249);
+    expect(active).toBe(true); expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(active).toBe(false); expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await result).toMatchObject({
+      phase, failure: "cancelled",
+      message: `TV preparation failed: phase=${phase} reason=cancelled.`,
+    });
+    const count = vi.mocked(f.run).mock.calls.length;
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(f.run).toHaveBeenCalledTimes(count);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("parses only unambiguous reported Awake/Asleep/Dreaming, never guessing unknown states", () => {
     expect(parseTvPowerState("  mWakefulness=Awake\n")).toBe("awake");
     expect(parseTvPowerState("  mWakefulness=Asleep\n")).toBe("asleep");
@@ -170,7 +298,8 @@ describe("TCL explicit power and native YouTube preparation", () => {
     if (failure === "boot") f.setBoot("0");
     if (failure === "foreground") f.setForeground("", "");
     if (failure === "wake") f.disableWake();
-    const rejected = expect(f.controller.prepareYoutube()).rejects.toThrow();
+    const phase = { boot: "boot", foreground: "focus", wake: "awake" }[failure];
+    const rejected = expect(f.controller.prepareYoutube()).rejects.toThrow(`phase=${phase} reason=deadline-exceeded`);
     await vi.advanceTimersByTimeAsync(41_500); await rejected;
     const count = f.calls.length;
     expect(count).toBeLessThan(400);
@@ -191,7 +320,7 @@ describe("TCL explicit power and native YouTube preparation", () => {
     });
     const controller = new AdbYoutubeController(makeConfig("/tmp/synthetic"), run);
     let settled = false;
-    const rejected = expect(controller.prepareYoutube().finally(() => { settled = true; })).rejects.toThrow("synthetic child closed");
+    const rejected = expect(controller.prepareYoutube().finally(() => { settled = true; })).rejects.toThrow("phase=connect reason=deadline-exceeded");
     await vi.advanceTimersByTimeAsync(30_000);
     expect(tornDown).toBe(true); expect(active).toBe(0); expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(11_000); await rejected;

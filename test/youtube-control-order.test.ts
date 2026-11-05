@@ -146,7 +146,7 @@ describe("authoritative YouTube control ordering", () => {
     f.add("GF3wagWwHjM"); f.add("Kdg4DLAPC4A");
     await f.scheduler.tick();
     f.launch.mockRejectedValueOnce(new Error("fixture launch failed"));
-    await f.scheduler.control("next");
+    await expect(f.scheduler.control("next")).resolves.toEqual({ outcome: "completed", playbackError: "fixture launch failed" });
     expect(f.scheduler.status().lastError).toBe("fixture launch failed");
     expect(f.store.getQueue().currentItemId).toBeNull();
     expect(f.store.firstPending()?.videoId).toBe("Kdg4DLAPC4A");
@@ -173,8 +173,8 @@ describe("authoritative YouTube control ordering", () => {
   it("discarded presenter work never resumes paused intent; stop drains active work", async () => {
     const f = await fixture();
     f.store.setAutomationPaused(true);
-    await f.scheduler.control("next", () => false);
-    await f.scheduler.control("play", () => false);
+    await expect(f.scheduler.control("next", () => false)).resolves.toEqual({ outcome: "ignored", playbackError: null });
+    await expect(f.scheduler.control("play", () => false)).resolves.toEqual({ outcome: "ignored", playbackError: null });
     expect(f.store.isAutomationPaused()).toBe(true);
     expect(f.launch).not.toHaveBeenCalled(); expect(f.play).not.toHaveBeenCalled();
     const barrier = deferred();

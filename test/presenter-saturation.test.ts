@@ -86,6 +86,113 @@ async function heldOffFixture(stage: "pause" | "sleep") {
 }
 
 describe("saturated presenter input with actual scheduler/controller preparation", () => {
+  it.each(["completed", "failed"] as const)("keeps the first Chain's own %s result when a queued Chain is cancelled by Off", async (outcome) => {
+    const { paths, store } = await makeCachedStore();
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    let finishLaunch = () => {};
+    const launchGate = new Promise<void>((resolve) => { finishLaunch = resolve; });
+    const controller = new AdbYoutubeController(makeConfig(paths.root), async () => {
+      throw new Error("unexpected synthetic command");
+    });
+    const prepare = vi.spyOn(controller, "prepareYoutube").mockResolvedValue();
+    vi.spyOn(controller, "getPlaybackStatus").mockResolvedValue({
+      connected: true, state: "idle", packageName: null, videoId: null, title: null, subtitle: null,
+      album: null, positionMs: null, durationMs: null, checkedAt: new Date().toISOString(), detail: null,
+    });
+    const launch = vi.spyOn(controller, "playVideo").mockImplementation(async () => {
+      await launchGate;
+      if (outcome === "failed") throw new Error("ssh timed out.");
+    });
+    vi.spyOn(controller, "getPowerState").mockResolvedValue("asleep");
+    vi.spyOn(controller, "sleepAndVerify").mockResolvedValue();
+    const scheduler = new YoutubeQueueScheduler(store, controller);
+    const control = vi.spyOn(scheduler, "control");
+    const reader = new Reader();
+    const input = new PresenterInput("synthetic-pi", scheduler, () => reader.process());
+    let statusAtFirstJournal: string | null | undefined;
+    const observeFirst = (message: unknown) => {
+      if (typeof message === "string" && message.startsWith("Presenter action settled: id=1 ")) {
+        statusAtFirstJournal = scheduler.status().lastError;
+      }
+    };
+    info.mockImplementation(observeFirst);
+    warn.mockImplementation(observeFirst);
+    try {
+      input.start(); await vi.advanceTimersByTimeAsync(12_000);
+      reader.stdout.write(frame("start-pippalot")); await vi.advanceTimersByTimeAsync(0);
+      expect(launch).toHaveBeenCalledTimes(1); // first replacement already committed
+      await vi.advanceTimersByTimeAsync(301);
+      reader.stdout.write(frame("start-pippalot") + frame("pause-tv-off"));
+      expect(control).toHaveBeenCalledTimes(3);
+      finishLaunch(); await vi.advanceTimersByTimeAsync(0);
+      const first = await control.mock.results[0]!.value;
+      expect(statusAtFirstJournal).toBe("TV start superseded."); // reproduces the mutable-status attribution race
+      expect(first).toEqual({ outcome: "completed", playbackError: outcome === "failed" ? "ssh timed out." : null });
+      const firstRecord = `Presenter action settled: id=1 action=start-pippalot outcome=${outcome} durationMs=301`;
+      if (outcome === "failed") expect(warn).toHaveBeenCalledWith(firstRecord + " reason=queue-playback ssh-timeout");
+      else expect(info).toHaveBeenCalledWith(firstRecord);
+      expect(warn).toHaveBeenCalledWith(
+        "Presenter action settled: id=2 action=start-pippalot outcome=cancelled durationMs=0 reason=cancelled",
+      );
+      expect(info).toHaveBeenCalledWith("Presenter action settled: id=3 action=pause-tv-off outcome=completed durationMs=0");
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(store.getQueue().items.map((item) => item.videoId)).toEqual(["GF3wagWwHjM"]);
+      expect(store.isAutomationPaused()).toBe(true);
+    } finally {
+      finishLaunch();
+      const stopped = input.stop(); reader.close();
+      await Promise.all([stopped, scheduler.stop()]);
+      expect(vi.getTimerCount()).toBe(0);
+      store.close(); await rm(paths.root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["later", "already-queued"])("journals a post-commit launch watchdog failure before a %s successful tick clears status", async (recoveryTiming) => {
+    const { paths, store } = await makeCachedStore();
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    let failLaunch = true;
+    const controller = new AdbYoutubeController(makeConfig(paths.root), async (_command, args) => {
+      if (failLaunch && args.at(-1)!.includes("watch?v=")) {
+        if (recoveryTiming === "already-queued") failLaunch = false;
+        throw new Error("ssh exited with 1. " + "private-prefix".repeat(1000)
+          + "\nsubprocess.TimeoutExpired: Command 'private adb target' timed out after 5 seconds");
+      }
+      return { stdout: "", stderr: "" };
+    });
+    vi.spyOn(controller, "prepareYoutube").mockResolvedValue();
+    const scheduler = new YoutubeQueueScheduler(store, controller);
+    const reader = new Reader();
+    const input = new PresenterInput("synthetic-pi", scheduler, () => reader.process());
+    try {
+      input.start(); await vi.advanceTimersByTimeAsync(12_000);
+      reader.stdout.write(frame("start-pippalot"));
+      const recovery = recoveryTiming === "already-queued" ? scheduler.tick() : null;
+      await vi.advanceTimersByTimeAsync(10_999);
+      expect(warn).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        "Presenter action settled: id=1 action=start-pippalot outcome=failed durationMs=11000 reason=queue-playback remote-adb-timeout",
+      );
+      expect(store.getQueue().items.map((item) => item.videoId)).toEqual(["GF3wagWwHjM"]);
+      if (recoveryTiming === "later") expect(store.getQueue().currentItemId).toBeNull();
+      expect(store.isAutomationPaused()).toBe(false); // committed replacement is not rollback
+      failLaunch = false;
+      await (recovery ?? scheduler.tick());
+      expect(scheduler.status().lastError).toBeNull();
+      expect(store.getQueue().currentItemId).not.toBeNull();
+      expect(warn).toHaveBeenCalledTimes(1); // useful failure survives the cleared in-memory error
+    } finally {
+      const stopped = input.stop(); reader.close();
+      await Promise.all([stopped, scheduler.stop()]);
+      expect(vi.getTimerCount()).toBe(0);
+      store.close(); await rm(paths.root, { recursive: true, force: true });
+    }
+  });
+
   it("reserves one coalesced validated Off, cancels all starts before commit and eventually pauses/sleeps", async () => {
     const { paths, store } = await makeCachedStore();
     const before = store.getQueue();

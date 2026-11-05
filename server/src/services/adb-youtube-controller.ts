@@ -19,6 +19,58 @@ sys.stderr.write(result.stderr)
 sys.exit(result.returncode)
 `;
 
+type PreparationPhase = "connect" | "stable-power" | "wake" | "awake" | "boot" | "native-launch" | "focus";
+type AdbCommandFailure = "remote-adb-timeout" | "ssh-timeout" | "ssh-exit" | "command-cancelled" | "command-failed";
+type AdbOperationFailure = AdbCommandFailure | "cancelled" | "deadline-exceeded";
+type PreparationFailure = "power-unknown" | "power-unstable"
+  | "native-launch-rejected" | "not-ready" | AdbOperationFailure;
+
+// Keep existing command error text/cause for callers, but journal only failure.
+// This snapshot is taken before quarantine: later aborts must not rewrite it.
+class AdbCommandError extends Error {
+  constructor(readonly failure: AdbOperationFailure, cause: unknown) {
+    super(cause instanceof Error ? cause.message : "ADB command failed.", { cause });
+  }
+}
+
+function abortedFailure(signal: AbortSignal): "cancelled" | "deadline-exceeded" {
+  return signal.reason instanceof Error && signal.reason.message === "TV readiness deadline exceeded."
+    ? "deadline-exceeded" : "cancelled";
+}
+
+export function adbCommandFailure(error: unknown): AdbOperationFailure {
+  if (error instanceof AdbCommandError) return error.failure;
+  const message = error instanceof Error ? error.message : "";
+  // The watchdog's exception is at the END of Python's traceback. Inspect it
+  // for a static classification, never copy the traceback/command into a log.
+  if (message.includes("subprocess.TimeoutExpired:")) return "remote-adb-timeout";
+  if (message === "ssh timed out.") return "ssh-timeout";
+  if (/^ssh exited with (?:-?\d+|null)\./.test(message)) return "ssh-exit";
+  if (message === "Command cancelled.") return "command-cancelled";
+  return "command-failed";
+}
+
+// Only static phase/reason values are safe to journal; the original command
+// error can contain stderr, command lines or private device/provider data.
+export class TvPreparationError extends Error {
+  constructor(readonly phase: PreparationPhase, readonly failure: PreparationFailure, cause: unknown) {
+    super(`TV preparation failed: phase=${phase} reason=${failure}.`, { cause });
+  }
+}
+
+function preparationFailure(error: unknown, signal: AbortSignal): PreparationFailure {
+  if (error instanceof AdbCommandError) return error.failure;
+  if (signal.aborted) return abortedFailure(signal);
+  const message = error instanceof Error ? error.message : "";
+  switch (message) {
+    case "TV power state is unknown.": return "power-unknown";
+    case "TV power did not become stable.": return "power-unstable";
+    case "Native YouTube app launch failed.": return "native-launch-rejected";
+    case "Native YouTube did not become ready.": return "not-ready";
+    default: return adbCommandFailure(error);
+  }
+}
+
 type StableTvPowerState = "awake" | "asleep" | "dreaming";
 export type TvPowerState = StableTvPowerState | "transitioning";
 
@@ -187,8 +239,10 @@ export class AdbYoutubeController {
       // Timeout/transport loss can leave the hangup-resistant wrapper alive
       // without aborting the signal. Quarantine every runner rejection; neither
       // an exit code nor a closed local SSH process proves remote termination.
+      const failure = signal?.aborted ? abortedFailure(signal) : adbCommandFailure(error);
+      const diagnostic = new AdbCommandError(failure, error);
       await wait(REMOTE_DRAIN_MS);
-      throw error;
+      throw diagnostic;
     }
   }
 
@@ -219,36 +273,47 @@ export class AdbYoutubeController {
 
   async prepareYoutube(parent?: AbortSignal): Promise<void> {
     return bounded(PREPARE_MS, parent, async (signal) => {
-      await this.connect(signal);
-      const power = await this.waitForStablePower(signal, PREPARE_MS / POLL_MS);
-      if (power === "asleep" || power === "dreaming") {
-        await this.runRemoteAdb(["shell", "input", "keyevent", "KEYCODE_WAKEUP"], signal);
-      }
-      let launched = false;
-      for (let poll = 0; poll < PREPARE_MS / POLL_MS; poll += 1) {
-        signal.throwIfAborted();
-        if (await this.readPowerState(signal) === "awake") {
-          const boot = await this.runRemoteAdb(["shell", "getprop", "sys.boot_completed"], signal);
-          if (boot.stdout.trim() === "1") {
-            if (!launched) {
-              const result = await this.runRemoteAdb([
-                "shell", "am", "start", "-a", "android.intent.action.MAIN",
-                "-c", "android.intent.category.LEANBACK_LAUNCHER", "-p", YOUTUBE_TV_PACKAGE,
-              ], signal);
-              if (/Error:|Exception|unable to resolve/i.test(result.stdout + result.stderr)) {
-                throw new Error("Native YouTube app launch failed.");
-              }
-              launched = true;
-            }
-            // TCL omits mCurrentFocus from the windows dump; displays includes it.
-            const window = await this.runRemoteAdb(["shell", "dumpsys", "window", "displays"], signal);
-            const activity = await this.runRemoteAdb(["shell", "dumpsys", "activity", "activities"], signal);
-            if (nativeYoutubeForeground(window.stdout, activity.stdout)) return;
-          }
+      let phase: PreparationPhase = "connect";
+      try {
+        await this.connect(signal);
+        phase = "stable-power";
+        const power = await this.waitForStablePower(signal, PREPARE_MS / POLL_MS);
+        if (power === "asleep" || power === "dreaming") {
+          phase = "wake";
+          await this.runRemoteAdb(["shell", "input", "keyevent", "KEYCODE_WAKEUP"], signal);
         }
-        await wait(POLL_MS, signal);
+        let launched = false;
+        for (let poll = 0; poll < PREPARE_MS / POLL_MS; poll += 1) {
+          signal.throwIfAborted();
+          phase = "awake";
+          if (await this.readPowerState(signal) === "awake") {
+            phase = "boot";
+            const boot = await this.runRemoteAdb(["shell", "getprop", "sys.boot_completed"], signal);
+            if (boot.stdout.trim() === "1") {
+              if (!launched) {
+                phase = "native-launch";
+                const result = await this.runRemoteAdb([
+                  "shell", "am", "start", "-a", "android.intent.action.MAIN",
+                  "-c", "android.intent.category.LEANBACK_LAUNCHER", "-p", YOUTUBE_TV_PACKAGE,
+                ], signal);
+                if (/Error:|Exception|unable to resolve/i.test(result.stdout + result.stderr)) {
+                  throw new Error("Native YouTube app launch failed.");
+                }
+                launched = true;
+              }
+              phase = "focus";
+              // TCL omits mCurrentFocus from the windows dump; displays includes it.
+              const window = await this.runRemoteAdb(["shell", "dumpsys", "window", "displays"], signal);
+              const activity = await this.runRemoteAdb(["shell", "dumpsys", "activity", "activities"], signal);
+              if (nativeYoutubeForeground(window.stdout, activity.stdout)) return;
+            }
+          }
+          await wait(POLL_MS, signal);
+        }
+        throw new Error("Native YouTube did not become ready.");
+      } catch (error) {
+        throw new TvPreparationError(phase, preparationFailure(error, signal), error);
       }
-      throw new Error("Native YouTube did not become ready.");
     });
   }
 
