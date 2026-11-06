@@ -1,3 +1,4 @@
+import { rm } from "node:fs/promises";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { createAppServices, createApp } from "../server/src/app";
@@ -54,6 +55,37 @@ describe.sequential("auth routes", () => {
     expect(login.status).toBe(302);
     expect(login.headers.location).toBe("/playlist-manager");
     expect(response.status).toBe(200);
+  });
+
+  it("keeps QR login valid for 48 hours and rejects it at expiry", async () => {
+    const paths = await makeTempPaths();
+    const services = createAppServices(makeConfig(paths.root), paths);
+    const app = createApp(services);
+    const issuedAt = new Date("2026-11-06T12:00:00.000Z");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(issuedAt);
+    try {
+      const qr = await services.authService.enableQr();
+      const login = await request(app).get(new URL(qr.publicUrl).pathname).set("x-show-manager-access", "public");
+      expect(login.status).toBe(302);
+      const cookie = login.headers["set-cookie"];
+      expect(cookie[0]).toContain("Expires=Sun, 08 Nov 2026 12:00:00 GMT");
+      expect(cookie[0]).toContain("HttpOnly");
+      expect(cookie[0]).toContain("Secure");
+      expect(cookie[0]).toContain("SameSite=Lax");
+
+      for (const elapsedHours of [24, 47, 48]) {
+        vi.setSystemTime(issuedAt.getTime() + elapsedHours * 60 * 60 * 1000);
+        const access = await request(app).get("/api/auth/access").set("x-show-manager-access", "public").set("cookie", cookie);
+        expect(access.status).toBe(elapsedHours < 48 ? 200 : 401);
+        const admin = await request(app).get("/api/show").set("x-show-manager-access", "public").set("cookie", cookie);
+        expect(admin.status).toBe(elapsedHours < 48 ? 403 : 401);
+      }
+    } finally {
+      vi.useRealTimers();
+      services.youtubeStore.close();
+      await rm(paths.root, { recursive: true, force: true });
+    }
   });
 
   it("blocks public admin api requests after qr login", async () => {

@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { ShowManagerConfig } from "../config.js";
 import type { DataRootPaths } from "./data-root.js";
 
-const SESSION_HOURS = 24;
+const SESSION_HOURS = 48;
 
 const sessionSchema = z.object({
   id: z.string().min(1),

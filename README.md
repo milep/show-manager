@@ -685,7 +685,7 @@ Tailnet access is trusted.
 
 Public access requires QR login.
 
-QR sessions last 24 hours.
+New QR logins last 48 hours. Existing sessions keep their original expiry.
 
 A reverse proxy such as Caddy can expose separate tailnet and public routes.
 Public routes must send `x-show-manager-access: public`.
