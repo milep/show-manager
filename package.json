@@ -21,7 +21,7 @@
     "check": "npm run check:web && npm run check:server",
     "check:web": "tsc -p web/tsconfig.json --noEmit",
     "check:server": "tsc -p server/tsconfig.json --noEmit",
-    "test": "node scripts/test-runner.ts",
+    "test": "vitest run",
     "start": "node dist/server/src/main.js",
     "dev:web": "vite --config web/vite.config.ts",
     "dev:server": "tsx watch server/src/main.ts"

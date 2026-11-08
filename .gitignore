@@ -5,7 +5,6 @@ dist/
 .DS_Store
 coverage/
 .vite/
-.test-runs/
 
 # Native Beads workspace gate (local runtime lock)
 /.beads.gate.lock*

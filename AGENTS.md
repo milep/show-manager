@@ -215,8 +215,9 @@
 - Service restart is unnecessary.
 
 ## Testing
-- Require a successful completion record and exit code; missing completion is incomplete.
-  Inspect the exact reported run directory, then remove only that owned run after diagnosis.
+- Require a completed built-in test summary and successful exit code. Known cleanup
+  errors or interrupted/unfinished output are not successful validation, even if the
+  native framework exits 0. Empty or all-skipped selections do not validate behavior.
 - Prefer focused Vitest tests of observable behavior and meaningful failure paths.
 - Use separate temporary data roots and SQLite fixtures, never the household store.
 - Use synthetic providers; mock network, paid model APIs, Raspberry Pi `ssh`/`scp`,
