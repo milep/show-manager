@@ -49,10 +49,15 @@ describe("presenter TV scheduler ownership", () => {
     vi.spyOn(Math, "random").mockReturnValue(0.25);
     let entryChecks = 0;
     const start = f.scheduler.control("start-pippalot", () => { entryChecks += 1; return true; });
-    await vi.waitFor(() => expect(f.prepare).toHaveBeenCalledTimes(1));
-    expect(f.store.getQueue()).toEqual(before); expect(f.store.isAutomationPaused()).toBe(true);
-    expect(f.load).not.toHaveBeenCalled();
-    barrier.resolve(); await start;
+    try {
+      await vi.waitFor(() => expect(f.prepare).toHaveBeenCalledTimes(1));
+      expect(f.store.getQueue()).toEqual(before); expect(f.store.isAutomationPaused()).toBe(true);
+      expect(f.load).not.toHaveBeenCalled();
+      barrier.resolve(); await start;
+    } finally {
+      barrier.resolve();
+      await Promise.allSettled([start]);
+    }
     const presenterOrder = f.store.getQueue().items.map((item) => item.videoId);
     expect(entryChecks).toBe(1); expect(f.load).toHaveBeenCalledTimes(1); expect(f.launch).toHaveBeenCalledTimes(1);
     expect(f.events.slice(0, 2)).toEqual(["prepare", "ready"]);
@@ -126,21 +131,29 @@ describe("presenter TV scheduler ownership", () => {
       }, { once: true });
     }));
     const start = expect(f.scheduler.control("start-pippalot", () => true, lifetime.signal)).rejects.toThrow("prep cancelled");
-    await vi.waitFor(() => expect(f.prepare).toHaveBeenCalledTimes(1));
-    let later: Promise<unknown>;
-    let offFrameFresh = true;
-    if (operation === "off") later = f.scheduler.control("pause-tv-off", () => offFrameFresh);
-    else if (operation === "toggle") later = request(f.app).post("/api/tv/power-toggle").send({}).then((response) => { expect(response.status).toBe(200); expect(response.body).toEqual({ ok: true }); });
-    else if (operation === "stop") later = f.scheduler.stop();
-    else { lifetime.abort(); later = Promise.resolve(); }
-    await vi.waitFor(() => expect(cancelled).toBe(true));
-    expect(f.store.getQueue()).toEqual(before); expect(f.pause).not.toHaveBeenCalled(); expect(f.toggle).not.toHaveBeenCalled();
-    offFrameFresh = false; // Remote failure guard may take 11s: accepted Off must not expire.
-    teardown.resolve(); await Promise.all([start, later]);
-    expect(f.load).not.toHaveBeenCalled(); expect(f.store.getQueue()).toEqual(before);
-    expect(f.events[1]).toBe("prep-closed");
-    if (operation === "off") expect(f.events.slice(2)).toEqual(["power", "pause", "sleep-verified"]);
-    if (operation === "toggle") expect(f.events.slice(2)).toEqual(["raw-toggle"]);
+    const started: Promise<unknown>[] = [start];
+    try {
+      await vi.waitFor(() => expect(f.prepare).toHaveBeenCalledTimes(1));
+      let later: Promise<unknown>;
+      let offFrameFresh = true;
+      if (operation === "off") later = f.scheduler.control("pause-tv-off", () => offFrameFresh);
+      else if (operation === "toggle") later = request(f.app).post("/api/tv/power-toggle").send({}).then((response) => { expect(response.status).toBe(200); expect(response.body).toEqual({ ok: true }); });
+      else if (operation === "stop") later = f.scheduler.stop();
+      else { lifetime.abort(); later = Promise.resolve(); }
+      started.push(later);
+      await vi.waitFor(() => expect(cancelled).toBe(true));
+      expect(f.store.getQueue()).toEqual(before); expect(f.pause).not.toHaveBeenCalled(); expect(f.toggle).not.toHaveBeenCalled();
+      offFrameFresh = false; // Remote failure guard may take 11s: accepted Off must not expire.
+      teardown.resolve(); await Promise.all([start, later]);
+      expect(f.load).not.toHaveBeenCalled(); expect(f.store.getQueue()).toEqual(before);
+      expect(f.events[1]).toBe("prep-closed");
+      if (operation === "off") expect(f.events.slice(2)).toEqual(["power", "pause", "sleep-verified"]);
+      if (operation === "toggle") expect(f.events.slice(2)).toEqual(["raw-toggle"]);
+    } finally {
+      lifetime.abort();
+      teardown.resolve();
+      await Promise.allSettled(started);
+    }
   });
 
   it("off cancels pending starts before they enter readiness; queued edits/ticks remain serialized", async () => {
@@ -150,9 +163,14 @@ describe("presenter TV scheduler ownership", () => {
     const tick = f.scheduler.tick();
     const pending = expect(f.scheduler.control("start-pippalot")).rejects.toThrow("superseded");
     const off = f.scheduler.control("pause-tv-off");
-    barrier.resolve(); await Promise.all([tick, pending, off]);
-    expect(f.prepare).not.toHaveBeenCalled(); expect(f.store.getQueue()).toEqual(before);
-    expect(f.store.isAutomationPaused()).toBe(true);
+    try {
+      barrier.resolve(); await Promise.all([tick, pending, off]);
+      expect(f.prepare).not.toHaveBeenCalled(); expect(f.store.getQueue()).toEqual(before);
+      expect(f.store.isAutomationPaused()).toBe(true);
+    } finally {
+      barrier.resolve();
+      await Promise.allSettled([tick, pending, off]);
+    }
   });
 
   it("entry-expired and disconnected pending frames do not prepare or mutate; stop cancels pending starts", async () => {

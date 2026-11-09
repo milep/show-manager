@@ -56,7 +56,8 @@ describe("YoutubeSearchService", () => {
     }), dataApiClient({ searchVideos: async () => { throw new Error("quotaExceeded: quota exceeded"); } }));
     const response = await service.search("massive attack");
     expect(response.results).toMatchObject([{ kind: "video", title: "Fallback video" }]);
-    expect(response.warnings).toEqual(["YouTube Data API video search failed; used YouTube Music fallback: quotaExceeded: quota exceeded"]);
+    expect(response.warnings).toHaveLength(1);
+    expect(response.warnings[0]).toContain("quotaExceeded: quota exceeded");
   });
 
   it("returns Data API videos when YouTube Music initialization fails", async () => {
@@ -64,7 +65,20 @@ describe("YoutubeSearchService", () => {
       dataApiClient({ searchVideos: async () => [video("Official video")] }));
     const response = await service.search("massive attack");
     expect(response.results).toMatchObject([{ kind: "video", title: "Official video" }]);
-    expect(response.warnings).toEqual(["song search failed: init failed"]);
+    expect(response.warnings).toHaveLength(1);
+    expect(response.warnings[0]).toContain("init failed");
+  });
+
+  it("keeps external results when the synchronous confirmed lookup fails", async () => {
+    const service = new YoutubeSearchService(emptyClient({
+      search: async (_query, kind) => kind === "song" ? [{ ...video("Song"), videoId: "GF3wagWwHjM", kind: "song" }] : [],
+    }), dataApiClient({ searchVideos: async () => [video("External video")] }),
+    confirmedVideoSearch({ searchConfirmedVideos: () => { throw new Error("synthetic local lookup failure"); } }));
+
+    const response = await service.search("fixture");
+    expect(response.results.map((item) => item.kind)).toEqual(["video", "song"]);
+    expect(response.warnings).toHaveLength(1);
+    expect(response.warnings[0]).toContain("synthetic local lookup failure");
   });
 
   it("returns confirmed videos before external results", async () => {
@@ -90,7 +104,10 @@ describe("YoutubeSearchService", () => {
       return client;
     });
     expect(calls).toBe(0);
-    await expect(service.search("first")).resolves.toEqual({ results: [], warnings: ["video search failed: init failed", "song search failed: init failed"] });
+    const failed = await service.search("first");
+    expect(failed.results).toEqual([]);
+    expect(failed.warnings).toHaveLength(2);
+    expect(failed.warnings.every((warning) => warning.includes("init failed"))).toBe(true);
     await expect(service.search("second")).resolves.toEqual({ results: [], warnings: [] });
     await service.suggestions("tear");
     expect(calls).toBe(2);

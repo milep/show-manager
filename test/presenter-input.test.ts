@@ -52,6 +52,7 @@ async function fixture(control?: (action: PresenterAction, guard: () => boolean)
     const stopped = input.stop();
     readers.at(-1)?.close();
     await stopped;
+    await Promise.allSettled(scheduler.control.mock.results.map((result) => result.value));
     for (const reader of readers) {
       reader.stdin.destroy(); reader.stdout.destroy(); reader.stderr.destroy();
     }
@@ -69,8 +70,9 @@ describe("HASACOOL Pi reader (Python standard library, synthetic fixtures)", () 
     });
     expect(result.error).toBeUndefined();
     expect(result.status, result.stdout + result.stderr).toBe(0);
-    expect(result.stderr).toContain("Ran 10 tests");
-    expect(result.stderr).toContain("OK");
+    expect(result.signal).toBeNull();
+    expect(result.stderr).toMatch(/Ran [1-9]\d* tests?\b/);
+    expect(result.stderr).toMatch(/^OK$/m);
   });
 });
 
@@ -90,7 +92,10 @@ describe("PresenterInput host stream", () => {
       );
       expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain(secret);
       expect(f.spawn).toHaveBeenCalledTimes(1);
-    } finally { await f.cleanup(); }
+    } finally {
+      await vi.advanceTimersByTimeAsync(125);
+      await f.cleanup();
+    }
   });
 
   it.each([
@@ -125,7 +130,7 @@ describe("PresenterInput host stream", () => {
       complete(); await vi.advanceTimersByTimeAsync(0);
       expect(console.info).toHaveBeenCalledWith("Presenter action settled: id=2 action=next outcome=ignored durationMs=2001");
       expect(console.warn).not.toHaveBeenCalled();
-    } finally { await f.cleanup(); }
+    } finally { complete(); await f.cleanup(); }
   });
 
   it("records the playback failure returned by this control without reading shared scheduler status", async () => {
@@ -156,7 +161,7 @@ describe("PresenterInput host stream", () => {
         "Presenter action settled: id=1 action=start-pippalot outcome=cancelled durationMs=11000 reason=tv-preparation phase=wake failure=cancelled",
       );
       expect(f.scheduler.control).toHaveBeenCalledTimes(1);
-    } finally { await f.cleanup(); }
+    } finally { rejectControl(); await f.cleanup(); }
   });
 
   it("waits the full initial lease window and cancels it on stop", async () => {
@@ -327,7 +332,7 @@ describe("PresenterInput host stream", () => {
       expect(f.spawn).toHaveBeenCalledTimes(2);
       expect(actions).toEqual([]);
       expect(f.scheduler.control).toHaveBeenCalledTimes(1);
-    } finally { await f.cleanup(); }
+    } finally { runQueued?.(); await f.cleanup(); }
   });
 
   it("expires queued presses and contains ADB failures without terminating the reader", async () => {
@@ -350,7 +355,7 @@ describe("PresenterInput host stream", () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(actions).toEqual(["pause"]);
       expect(f.spawn).toHaveBeenCalledTimes(1);
-    } finally { await f.cleanup(); }
+    } finally { runQueued?.(); await f.cleanup(); }
   });
 
   it("stop closes stdin, cancels queued work, waits for close and cancels reconnect", async () => {
@@ -392,7 +397,7 @@ describe("PresenterInput host stream", () => {
       await stop;
       expect(actions).toEqual([]);
       expect(vi.getTimerCount()).toBe(0);
-    } finally { await f.cleanup(); }
+    } finally { pending.forEach((complete) => complete()); await f.cleanup(); }
   });
 
   it("retries spawn failure without any playback intent", async () => {

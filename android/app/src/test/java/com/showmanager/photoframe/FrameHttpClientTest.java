@@ -88,7 +88,7 @@ public class FrameHttpClientTest {
                             Thread.sleep(40);
                         }
                     }
-                    if (path.equals("/stall")) { stalled.release(); release.tryAcquire(2, TimeUnit.SECONDS); }
+                    if (path.equals("/stall")) { stalled.release(); release.acquire(); }
                 } catch (IOException error) {
                     // The slow-header fixture expects the deadline to close its socket.
                     if (!server.isClosed() && !"/slow-headers".equals(path)) throw new RuntimeException(error);
@@ -220,14 +220,15 @@ public class FrameHttpClientTest {
                 return null;
             });
             closeTogether.countDown();
-            firstClose.get(5, TimeUnit.SECONDS);
-            secondClose.get(5, TimeUnit.SECONDS);
+            // JDK disconnect may wait for the reader's 8-second socket deadline.
+            firstClose.get(10, TimeUnit.SECONDS);
+            secondClose.get(10, TimeUnit.SECONDS);
             request.get(5, TimeUnit.SECONDS);
             assertFalse(client.hasActiveRead());
         } finally {
             closeTogether.countDown();
-            client.close();
             release.release();
+            client.close();
             callers.shutdownNow();
             assertTrue(callers.awaitTermination(5, TimeUnit.SECONDS));
         }
@@ -241,18 +242,22 @@ public class FrameHttpClientTest {
             for (int attempt = 0; attempt < 20; attempt++) {
                 FrameHttpClient pending = new FrameHttpClient();
                 try {
-                    Future<?> request = caller.submit(() -> assertThrows(IOException.class, () -> pending.fetch(origin + "/stall")));
+                    Future<?> request = caller.submit(() -> assertThrows(FrameHttpClient.Cancelled.class,
+                            () -> pending.fetch(origin + "/stall")));
                     assertTrue(stalled.tryAcquire(5, TimeUnit.SECONDS));
+                    assertTrue(pending.hasActiveRead());
                     pending.close();
+                    // The fixture stays open until finally: EOF cannot satisfy cancellation.
                     request.get(5, TimeUnit.SECONDS);
+                    assertFalse(pending.hasActiveRead());
                 } finally {
-                    pending.close();
                     release.release();
+                    pending.close();
                 }
             }
         } finally {
-            client.close();
             release.release();
+            client.close();
             caller.shutdownNow();
             assertTrue(caller.awaitTermination(5, TimeUnit.SECONDS));
         }

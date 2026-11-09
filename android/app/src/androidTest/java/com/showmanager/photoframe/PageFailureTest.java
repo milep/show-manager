@@ -145,6 +145,7 @@ public final class PageFailureTest extends ActivityInstrumentationTestCase2<Main
             failPage(true);
             assertEquals(5000, retryState().delayMs());
             Runnable stale = (Runnable) field("retryTask");
+            failuresRemaining.set(1);
             ((Button) field("retry")).performClick();
             assertFalse(retryState().pending());
             assertNull(field("retryTask"));
@@ -152,6 +153,8 @@ public final class PageFailureTest extends ActivityInstrumentationTestCase2<Main
             stale.run();
             assertSame(newOwner, field("web"));
         });
+        await("Failed manual retry did not schedule retry", () -> field("retryTask") != null, 15000);
+        onMain(() -> assertEquals(5000, retryState().delayMs()));
         awaitReady();
     }
 
@@ -194,6 +197,12 @@ public final class PageFailureTest extends ActivityInstrumentationTestCase2<Main
 
     public void testHealthyHomeDeliveryKeepsDocumentAndHasHomeIntentFilter() throws Exception {
         startReady();
+        AtomicReference<String> marker = new AtomicReference<>();
+        onMain(() -> ((WebView) field("web")).evaluateJavascript(
+                "window.fixtureDocumentMarker = 'retained-home-document'; window.fixtureDocumentMarker", marker::set));
+        await("Could not mark the healthy document", () -> marker.get() != null, 5000);
+        assertEquals("\"retained-home-document\"", marker.get());
+        marker.set(null);
         Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                 .addCategory(Intent.CATEGORY_DEFAULT).setPackage(activity.getPackageName());
         ActivityInfo info = activity.getPackageManager().resolveActivity(home, 0).activityInfo;
@@ -209,6 +218,11 @@ public final class PageFailureTest extends ActivityInstrumentationTestCase2<Main
             assertSame(reader, field("http"));
             assertNull(field("retryTask"));
         });
+        getInstrumentation().waitForIdleSync();
+        onMain(() -> ((WebView) field("web")).evaluateJavascript("window.fixtureDocumentMarker", marker::set));
+        await("Retained document did not answer after HOME", () -> marker.get() != null, 5000);
+        // WebView identity alone would allow reloading a fresh document in the same view.
+        assertEquals("\"retained-home-document\"", marker.get());
     }
 
     public void testSyntheticHttpErrorCannotRetryPolicyRejection() {

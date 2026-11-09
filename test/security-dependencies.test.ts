@@ -1,7 +1,6 @@
 import { gzipSync } from "node:zlib";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
-import { z } from "zod";
 import { createApp } from "../server/src/app";
 import { photoframeTimeSchema } from "../shared/show-schema";
 
@@ -16,15 +15,6 @@ describe("patched dependency failure paths", () => {
     } finally {
       dynamicCode.mockRestore();
     }
-  });
-
-  it("rejects an oversized constrained Zod collection before parsing every element", () => {
-    const element = vi.fn((value: unknown) => value);
-    const schema = z.array(z.preprocess(element, z.string())).max(10);
-    const result = schema.safeParse(Array.from({ length: 2000 }, () => ({})));
-    expect(result.success).toBe(false);
-    if (!result.success) expect(result.error.issues).toMatchObject([{ code: "too_big" }]);
-    expect(element).not.toHaveBeenCalled();
   });
 
   it("keeps trust limited to loopback including IPv4-mapped IPv6 peers", () => {

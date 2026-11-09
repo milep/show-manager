@@ -171,7 +171,7 @@ export class YoutubeSearchService {
 
   private async searchInitialized(query: string): Promise<YoutubeSearchResponse> {
     const [confirmedResult, videosResult, songsResult] = await Promise.allSettled([
-      Promise.resolve(this.confirmedVideoSearch?.searchConfirmedVideos(query) ?? []),
+      Promise.resolve().then(() => this.confirmedVideoSearch?.searchConfirmedVideos(query) ?? []),
       this.searchVideos(query),
       this.searchSongs(query),
     ]);

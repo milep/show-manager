@@ -46,7 +46,14 @@ async function scriptFixture(root: string) {
       return Response.json({ choices: [{ message: { content: title === 'Guide to a Garden' ? title : 'Artist - Song (Live feat. Guest)' } }] });
     }
     if (address.includes('/oembed')) return Response.json({ title: 'Label - Artist - Song (Live feat. Guest) (OFFICIAL VIDEO)' });
-    if (address.includes('/playlistItems')) return Response.json({ items: [{ contentDetails: { videoId: 'NP0H491rRFU' }, snippet: { title: 'Label - Artist - Song (OFFICIAL VIDEO)' } }] });
+    if (address.includes('/playlistItems')) {
+      const page = new URL(address).searchParams.get('pageToken');
+      if (page && page !== 'second') throw new Error('Unexpected synthetic page token');
+      const ids = page ? ['NP0H491rRFU', 'Kdg4DLAPC4A'] : ['${videoId}', 'NP0H491rRFU'];
+      return Response.json({ ...(page ? {} : { nextPageToken: 'second' }), items: ids.map(videoId => ({
+        contentDetails: { videoId }, snippet: { title: 'Label - Artist - Song (OFFICIAL VIDEO)' },
+      })) });
+    }
     if (address.includes('/videos')) return Response.json({ items: [{ id: '${videoId}', snippet: { title: 'Replacement raw title', channelTitle: 'New Channel', channelId: 'channel-id', thumbnails: { high: { url: 'https://example.invalid/thumb.jpg' } } } }] });
     throw new Error('Unexpected synthetic URL');
   };`);
@@ -779,15 +786,34 @@ describe("YouTube title persistence and explicit cleanup", () => {
     store.importConfirmedVideos([{ videoId, title: "Catalog original" }]);
     const playlist = store.createPlaylist("Pippalot");
     db.prepare("update youtube_playlists set id = 'pippalot' where id = ?").run(playlist.id);
+    store.addToPippalot({ sourceId: "Tb0MC0jFv6M", url: "https://youtu.be/Tb0MC0jFv6M", title: "Manual addition" });
+    store.addToPippalot({ ...input, displayTitle: "Artist - Song" });
+    const playlistQuery = `select i.*, m.source_id from youtube_playlist_items i
+      join youtube_media m on m.id = i.media_item_id where i.playlist_id = 'pippalot' order by i.position`;
+    const before = db.prepare(playlistQuery).all();
+    const mediaBefore = db.prepare("select * from youtube_media order by id").all();
+    const queueBefore = db.prepare("select * from youtube_party_queue_items").all();
     const run = await scriptFixture(paths.root);
     const first = JSON.parse((await run("pippalot-import-new.mjs", paths.youtubeDbFile)).stdout);
+    const appended = db.prepare(playlistQuery).all();
+    expect(appended.slice(0, before.length)).toEqual(before);
+    expect(appended).toMatchObject([
+      { source_id: "Tb0MC0jFv6M" }, { source_id: videoId },
+      { source_id: "NP0H491rRFU" }, { source_id: "Kdg4DLAPC4A" },
+    ]);
+    expect(db.prepare("select * from youtube_party_queue_items").all()).toEqual(queueBefore);
+    const backup = new Database(first.backupFile, { readonly: true, fileMustExist: true });
+    try {
+      expect(backup.prepare(playlistQuery).all()).toEqual(before);
+      expect(backup.prepare("select * from youtube_media order by id").all()).toEqual(mediaBefore);
+    } finally { backup.close(); }
     const second = JSON.parse((await run("pippalot-import-new.mjs", paths.youtubeDbFile)).stdout);
-    expect(first).toMatchObject({ fetched: 1, cachedBefore: 0, added: 1, cachedAfter: 1 });
-    expect(second).toMatchObject({ fetched: 1, cachedBefore: 1, added: 0, cachedAfter: 1 });
+    expect(first).toMatchObject({ pages: 2, fetched: 3, cachedBefore: 2, added: 2, cachedAfter: 4 });
+    expect(second).toMatchObject({ pages: 2, fetched: 3, cachedBefore: 4, added: 0, cachedAfter: 4, backupFile: null });
+    expect(db.prepare(playlistQuery).all()).toEqual(appended);
     expect(first.backupFile).toContain("backup-before-pippalot-import");
     expect(db.prepare("select title, display_title from youtube_media where source_id = 'NP0H491rRFU'").get()).toEqual({ title: input.title, display_title: "Artist - Song (Live feat. Guest)" });
     await run("youtube-backfill-confirmed.mjs", paths.youtubeDbFile);
     expect(db.prepare("select title, display_title, channel from youtube_confirmed_videos").get()).toEqual({ title: "Catalog original", display_title: "Artist - Song", channel: "New Channel" });
-    expect((await readFile(first.backupFile)).length).toBeGreaterThan(0);
   });
 });

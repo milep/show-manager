@@ -141,7 +141,7 @@ class DeploymentTest(unittest.TestCase):
         commands = {
             'id': 'echo devops',
             'git': 'exit 0',
-            'python3': 'touch validation-started; sleep 0.4; touch validation-finished',
+            'python3': 'touch validation-started; while [ ! -f validation-release ]; do sleep 0.01; done; touch validation-finished',
             'sudo': 'echo unexpected-privileged-write >> privileged-writes',
             'systemd-analyze': 'exit 0',
         }
@@ -151,7 +151,7 @@ class DeploymentTest(unittest.TestCase):
             file.chmod(0o755)
         process = subprocess.Popen(['/bin/bash', str(script)], cwd=self.root,
                                    env={**os.environ, 'PATH': f'{bin_dir}:/usr/bin:/bin'},
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         try:
             deadline = time.monotonic() + 3
             while not (self.root / 'validation-started').exists():
@@ -162,6 +162,8 @@ class DeploymentTest(unittest.TestCase):
             with (self.root / 'lock/maintenance.lock').open('a') as lock:
                 with self.assertRaises(BlockingIOError):
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.assertFalse((self.root / 'validation-finished').exists())
+                (self.root / 'validation-release').touch()
                 output, errors = process.communicate(timeout=3)
                 self.assertEqual(process.returncode, 130, (output, errors))
                 self.assertIn(b'Cancellation requested during validation', errors)
@@ -169,9 +171,18 @@ class DeploymentTest(unittest.TestCase):
                 self.assertFalse((self.root / 'privileged-writes').exists())
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         finally:
+            (self.root / 'validation-release').touch()
             if process.poll() is None:
                 process.terminate()
-            process.communicate(timeout=3)
+            try:
+                process.communicate(timeout=3)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.communicate(timeout=3)
+                raise
 
     def test_real_ss_identifies_only_the_intended_process(self):
         with socket.socket() as listener:
@@ -254,7 +265,7 @@ ops.LOCK = ops.REPO / 'maintenance.lock'
 ops.preflight = lambda: None
 def deploy(revision):
     ops.PHASE = 'build'
-    ops.run('/bin/bash', '-c', 'touch started; sleep 0.5; touch completed')
+    ops.run('/bin/bash', '-c', 'touch started; while [ ! -f release-command ]; do sleep 0.01; done; touch completed')
 ops.deploy = deploy
 sys.argv = ['ops', 'deploy', {'a' * 40!r}]
 try:
@@ -263,22 +274,27 @@ except RuntimeError:
     sys.exit(1)
 ''')
         # Synthetic systemctl job outlives the command, as after a transport failure.
-        (self.root / 'systemctl').write_text('#!/bin/sh\nif [ ! -f "$TEST_ROOT/drained" ]; then echo "1 show-manager.service start running"; fi\n')
+        (self.root / 'systemctl').write_text('#!/bin/sh\nif [ ! -f "$TEST_ROOT/drained" ]; then touch "$TEST_ROOT/job-waiting"; echo "1 show-manager.service start running"; fi\n')
         (self.root / 'systemctl').chmod(0o755)
         process = subprocess.Popen([sys.executable, '-B', str(fixture)], cwd=self.root,
                                    env={**os.environ, 'PATH': f'{self.root}:/usr/bin:/bin', 'TEST_ROOT': str(self.root)},
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         try:
             deadline = time.monotonic() + 3
             while not (self.root / 'started').exists():
                 self.assertLess(time.monotonic(), deadline)
+                self.assertIsNone(process.poll())
                 time.sleep(0.01)
             process.send_signal(signal.SIGTERM)
             with (self.root / 'maintenance.lock').open('a') as lock:
                 with self.assertRaises(BlockingIOError):
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                while not (self.root / 'completed').exists():
+                self.assertFalse((self.root / 'completed').exists())
+                (self.root / 'release-command').touch()
+                deadline = time.monotonic() + 3
+                while not ((self.root / 'completed').exists() and (self.root / 'job-waiting').exists()):
                     self.assertLess(time.monotonic(), deadline)
+                    self.assertIsNone(process.poll())
                     time.sleep(0.01)
                 self.assertIsNone(process.poll())
                 with self.assertRaises(BlockingIOError):
@@ -289,10 +305,19 @@ except RuntimeError:
                 self.assertIn(b'Cancellation requested', errors)
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         finally:
+            (self.root / 'release-command').touch()
+            (self.root / 'drained').touch()
             if process.poll() is None:
-                (self.root / 'drained').touch()
                 process.terminate()
-            process.communicate(timeout=3)
+            try:
+                process.communicate(timeout=3)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.communicate(timeout=3)
+                raise
 
 
 if __name__ == '__main__':
