@@ -67,7 +67,8 @@ IMAGE_DURATION=${shellEscape(String(draft.settings.imageDurationSeconds))}
 mkdir -p "$PLAYER_ROOT"
 rm -f "$LOG_FILE" "$PID_FILE"
 touch "$LOG_FILE"
-exec openvt -f -s -w -c 1 -- mpv --fs --no-terminal --really-quiet --audio=no --vo=gpu --gpu-context=drm --loop-playlist=inf --image-display-duration="$IMAGE_DURATION" --playlist="$PLAYLIST_FILE" >> "$LOG_FILE" 2>&1
+# Present still images immediately instead of queuing them until the next entry.
+exec openvt -f -s -w -c 1 -- mpv --fs --no-terminal --really-quiet --audio=no --vo=gpu --gpu-context=drm --swapchain-depth=1 --loop-playlist=inf --image-display-duration="$IMAGE_DURATION" --playlist="$PLAYLIST_FILE" >> "$LOG_FILE" 2>&1
 `;
 
     const script = `#!/usr/bin/env bash
