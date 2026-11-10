@@ -40,7 +40,9 @@ export function PlaylistEditor({ draft, library, onMove, onRemove }: PlaylistEdi
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex min-w-0 flex-col gap-1">
                         <div className="text-xs text-muted-foreground">Item {index + 1}</div>
-                        <div className="truncate font-medium">{media?.originalFilename ?? playlistItem.sourceMediaId}</div>
+                        <div className="truncate font-medium" title={media?.originalFilename ?? playlistItem.sourceMediaId}>
+                          {media?.originalFilename ?? playlistItem.sourceMediaId}
+                        </div>
                         <div className="text-sm text-muted-foreground">{media?.kind ?? "missing"}</div>
                       </div>
                       <Button size="sm" variant="destructive" onClick={() => onRemove(index)}>
@@ -61,20 +63,24 @@ export function PlaylistEditor({ draft, library, onMove, onRemove }: PlaylistEdi
             </div>
 
             <div className="hidden md:block">
-              <Table>
+              <Table className="table-fixed">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>#</TableHead>
+                    <TableHead className="w-12">#</TableHead>
                     <TableHead>Media</TableHead>
-                    <TableHead>Type</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
+                    <TableHead className="w-20">Type</TableHead>
+                    <TableHead className="w-64 text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {items.map(({ playlistItem, media }, index) => (
                     <TableRow key={playlistItem.id}>
                       <TableCell>{index + 1}</TableCell>
-                      <TableCell>{media?.originalFilename ?? playlistItem.sourceMediaId}</TableCell>
+                      <TableCell>
+                        <div className="max-w-lg truncate" title={media?.originalFilename ?? playlistItem.sourceMediaId}>
+                          {media?.originalFilename ?? playlistItem.sourceMediaId}
+                        </div>
+                      </TableCell>
                       <TableCell>{media?.kind ?? "missing"}</TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-2">
