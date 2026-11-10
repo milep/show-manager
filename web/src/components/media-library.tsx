@@ -27,12 +27,14 @@ export function MediaLibrary({ library, onAdd }: MediaLibraryProps) {
           </Empty>
         ) : (
           <ScrollArea className="sm:h-[30rem] sm:pr-4">
-            <div className="grid gap-3 sm:gap-4 md:grid-cols-2 xl:grid-cols-3">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] items-start gap-3">
               {library.items.map((item) => (
                 <Card key={item.id} className="gap-3 overflow-hidden py-0">
-                  <img src={item.thumbnailUrl} alt={item.originalFilename} className="aspect-video w-full object-cover" loading="lazy" />
+                  <div className="flex h-32 items-center justify-center p-2">
+                    <img src={item.thumbnailUrl} alt={item.originalFilename} className="max-h-full max-w-full object-contain" loading="lazy" />
+                  </div>
                   <CardContent className="flex flex-col gap-2 px-3 sm:px-4">
-                    <div className="truncate text-sm font-medium">{item.originalFilename}</div>
+                    <div className="truncate text-sm font-medium" title={item.originalFilename}>{item.originalFilename}</div>
                     <div className="flex flex-wrap gap-2">
                       <Badge variant="outline">{item.kind}</Badge>
                       {item.durationSeconds ? <Badge variant="secondary">{item.durationSeconds.toFixed(1)}s</Badge> : null}
