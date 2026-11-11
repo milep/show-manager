@@ -15,6 +15,8 @@ import { createLibraryRouter } from "./routes/library.js";
 import { createShowRouter } from "./routes/show.js";
 import { createStatusRouter } from "./routes/status.js";
 import { createPhotoframeRouter } from "./routes/photoframe.js";
+import { createDisplaysRouter } from "./routes/displays.js";
+import { DisplayController } from "./services/display-controller.js";
 import { PhotoframeImageStore } from "./services/photoframe-image-store.js";
 import { createTvRouter } from "./routes/tv.js";
 import { createYoutubeQueueRouter } from "./routes/youtube-queue.js";
@@ -37,6 +39,7 @@ export type AppServices = {
   youtubeSearchService: YoutubeSearchService;
   authService: AuthService;
   photoframeImage: PhotoframeImageStore;
+  displayController: DisplayController;
   runtime: { applyInProgress: boolean };
 };
 
@@ -52,6 +55,7 @@ export function createApp(services: AppServices): Express {
   app.use(createAuthApiRouter(services));
   app.use(createStatusRouter(services));
   app.use(createPhotoframeRouter(services));
+  app.use(createDisplaysRouter(services));
   app.use(createLibraryRouter(services));
   app.use(createShowRouter(services));
   app.use(createTvRouter(services));
@@ -94,6 +98,7 @@ export function createAppServices(config: ShowManagerConfig, paths: DataRootPath
     youtubeSearchService: new YoutubeSearchService(undefined, youtubeDataApiClient, youtubeStore),
     authService: new AuthService(config, paths),
     photoframeImage: new PhotoframeImageStore(paths),
+    displayController: new DisplayController(config),
     runtime: { applyInProgress: false },
   };
 }

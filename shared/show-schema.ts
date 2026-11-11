@@ -269,3 +269,28 @@ export const defaultDraftShow: DraftShow = {
     videoLoopCount: 2,
   },
 };
+
+export const displayActionSchema = z.enum(["off", "resume"]);
+export const displayControlRequestSchema = z.object({ action: displayActionSchema }).strict();
+const displayPowerSchema = z.enum(["on", "off", "unknown"]);
+const displayDeviceSchema = z.object({
+  desired: displayPowerSchema,
+  observed: displayPowerSchema,
+  error: z.string().min(1).nullable(),
+}).strict();
+export const displaysStatusSchema = z.object({
+  version: z.literal(1),
+  desired: z.enum(["off", "resumed", "unknown"]),
+  frameSchedule: z.enum(["enabled", "held", "unknown"]),
+  daytime: z.boolean().nullable(),
+  checkedAt: z.string().datetime(),
+  pi: displayDeviceSchema.extend({
+    brightness: z.number().int().nonnegative().nullable(),
+    actualBrightness: z.number().int().nonnegative().nullable(),
+    restoreBrightness: z.number().int().positive().nullable(),
+  }),
+  frame: displayDeviceSchema,
+  error: z.string().min(1).nullable(),
+}).strict();
+export type DisplayAction = z.infer<typeof displayActionSchema>;
+export type DisplaysStatus = z.infer<typeof displaysStatusSchema>;

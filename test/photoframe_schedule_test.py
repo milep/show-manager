@@ -1,5 +1,8 @@
 """Pure clock and mocked ADB checks; never touches a device."""
 from datetime import datetime
+import fcntl
+import json
+import tempfile
 import importlib.util
 from pathlib import Path
 import subprocess
@@ -122,6 +125,16 @@ class ScheduleTest(unittest.TestCase):
             ["/usr/bin/adb", "-H", "127.0.0.1", "-P", "5037", "-s", "192.168.68.129:5555", "get-state"],
             capture_output=True, text=True, check=True, timeout=10)
 
+    def test_adb_deadline_caps_each_child_and_expiry_prevents_new_commands(self):
+        with patch.object(schedule, "DEADLINE", 103), patch.object(schedule.time, "monotonic", return_value=100), \
+                patch.object(schedule.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "device", "")) as run:
+            schedule.adb("get-state")
+            self.assertEqual(run.call_args.kwargs["timeout"], 3)
+        with patch.object(schedule, "DEADLINE", 100), patch.object(schedule.time, "monotonic", return_value=100), \
+                patch.object(schedule.subprocess, "run") as run:
+            with self.assertRaises(TimeoutError): schedule.adb("get-state")
+            run.assert_not_called()
+
     def test_failed_launch_is_not_replayed_inside_one_run(self):
         def command(*args):
             if args == ("get-state",): return "device"
@@ -132,6 +145,226 @@ class ScheduleTest(unittest.TestCase):
         with patch.object(schedule, "adb", side_effect=command) as adb, patch.object(schedule.time, "sleep"):
             with self.assertRaises(subprocess.TimeoutExpired): schedule.reconcile(DAY)
             self.assertEqual(sum(call.args[:3] == ("shell", "am", "start") for call in adb.call_args_list), 1)
+
+
+class DisplayControlsTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        self.state = root / "state"
+        self.state.mkdir()
+        (self.state / "control.lock").touch(mode=0o600)
+        self.light = root / "backlight"
+        self.light.mkdir()
+        (self.light / "brightness").write_text("31")
+        (self.light / "max_brightness").write_text("31")
+        (self.light / "actual_brightness").symlink_to("brightness")
+        self.power = AWAKE
+        self.calls = []
+        self.fail_sleep = False
+        self.fail_wake = False
+        for name, value in [("STATE_ROOT", self.state), ("BACKLIGHT", self.light), ("DEADLINE", None)]:
+            patcher = patch.object(schedule, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = patch.object(schedule, "adb", side_effect=self.adb)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = patch.object(schedule.time, "sleep")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = patch.object(schedule.subprocess, "run", side_effect=AssertionError("Unexpected subprocess/player effect"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def adb(self, *args):
+        self.calls.append(args)
+        if args == ("get-state",): return "device"
+        if args == ("shell", "dumpsys", "power"): return self.power
+        if args == ("shell", "dumpsys", "window", "windows"): return focused(schedule.APP)
+        if args == ("shell", "input", "keyevent", "KEYCODE_SLEEP"):
+            if self.fail_sleep: raise subprocess.TimeoutExpired("synthetic adb", 10)
+            self.power = ASLEEP
+            return ""
+        if args == ("shell", "input", "keyevent", "KEYCODE_WAKEUP"):
+            if self.fail_wake: raise subprocess.TimeoutExpired("synthetic adb", 10)
+            self.power = AWAKE
+            return ""
+        if args in [("shell", "am", "force-stop", schedule.APP),
+                    ("shell", "am", "start", "-W", "-n", schedule.COMPONENT)]: return "Status: ok"
+        self.fail("Unexpected device/player effect: " + repr(args))
+
+    def intent(self):
+        return json.loads((self.state / "intent.json").read_text())
+
+    def test_off_persists_across_timer_and_restores_prior_brightness_idempotently(self):
+        (self.light / "brightness").write_text("17")
+        first = schedule.execute("off", DAY)
+        self.assertEqual((first["pi"]["observed"], first["frame"]["observed"]), ("off", "off"))
+        self.assertIsNone(first["pi"]["error"])
+        self.assertEqual(self.intent()["restoreBrightness"], 17)
+        schedule.execute("off", DAY)
+        self.assertEqual(self.intent()["restoreBrightness"], 17)
+        self.calls.clear()
+        schedule.execute(None, DAY)
+        self.assertEqual(self.calls, [])
+        self.assertEqual((self.light / "brightness").read_text(), "0")
+        resumed = schedule.execute("resume", DAY)
+        self.assertEqual(resumed["pi"]["brightness"], 17)
+        self.assertEqual(resumed["frame"]["observed"], "on")
+        self.assertEqual(self.intent()["frameSchedule"], "enabled")
+        self.calls.clear()
+        schedule.execute("resume", DAY)
+        self.assertFalse(any("KEYCODE_WAKEUP" in call or "force-stop" in call for call in self.calls))
+
+    def test_night_resume_restores_pi_but_never_wakes_frame_then_schedule_can_wake_in_day(self):
+        schedule.execute("off", DAY)
+        self.calls.clear()
+        result = schedule.execute("resume", NIGHT)
+        self.assertEqual(result["pi"]["observed"], "on")
+        self.assertEqual(result["frame"]["desired"], "off")
+        self.assertEqual(result["frame"]["observed"], "off")
+        self.assertFalse(any("KEYCODE_WAKEUP" in call for call in self.calls))
+        schedule.execute(None, DAY)
+        self.assertTrue(any("KEYCODE_WAKEUP" in call for call in self.calls))
+
+    def test_resume_checks_live_helsinki_window_after_connection_delay(self):
+        schedule.execute("off", DAY)
+        self.calls.clear()
+        with patch.object(schedule, "datetime") as clock:
+            clock.now.return_value = DAY
+            def delayed_connection(*args):
+                if args == ("get-state",): clock.now.return_value = NIGHT
+                return self.adb(*args)
+            with patch.object(schedule, "adb", side_effect=delayed_connection):
+                result = schedule.execute("resume")
+        self.assertEqual(result["frame"]["desired"], "off")
+        self.assertEqual(result["frame"]["observed"], "off")
+        self.assertFalse(any("KEYCODE_WAKEUP" in call for call in self.calls))
+
+    def test_status_is_read_only_and_does_not_connect_even_if_offline(self):
+        before = {path.name: path.read_bytes() for path in self.state.iterdir()}
+        with patch.object(schedule, "adb", return_value="offline") as adb:
+            result = schedule.execute("status", DAY)
+        self.assertEqual(result["frame"]["observed"], "unknown")
+        self.assertIsNotNone(result["frame"]["error"])
+        self.assertEqual([call.args for call in adb.call_args_list], [("get-state",)])
+        self.assertEqual(before, {path.name: path.read_bytes() for path in self.state.iterdir()})
+
+    def test_pi_failure_does_not_prevent_frame_off_and_partial_is_visible(self):
+        (self.light / "brightness").unlink()
+        result = schedule.execute("off", DAY)
+        self.assertEqual(result["pi"]["observed"], "unknown")
+        self.assertIsNotNone(result["pi"]["error"])
+        self.assertEqual(result["frame"]["observed"], "off")
+        self.assertEqual(self.intent()["desired"], "off")
+
+    def test_frame_failure_leaves_pi_off_and_timer_does_not_replay_it(self):
+        self.fail_sleep = True
+        result = schedule.execute("off", DAY)
+        self.assertEqual(result["pi"]["observed"], "off")
+        self.assertEqual(result["frame"]["observed"], "on")
+        self.assertIsNotNone(result["frame"]["error"])
+        self.assertEqual(sum("KEYCODE_SLEEP" in call for call in self.calls), 1)
+        self.calls.clear()
+        schedule.execute(None, DAY)
+        self.assertEqual(self.calls, [])
+
+    def test_uncertain_resume_holds_timer_until_another_explicit_resume(self):
+        schedule.execute("off", DAY)
+        self.fail_wake = True
+        result = schedule.execute("resume", DAY)
+        self.assertEqual(result["pi"]["observed"], "on")
+        self.assertIsNotNone(result["frame"]["error"])
+        self.assertEqual(result["frameSchedule"], "held")
+        self.assertEqual(self.intent()["frameSchedule"], "held")
+        self.calls.clear()
+        schedule.execute(None, DAY)
+        self.assertEqual(self.calls, [])
+        self.fail_wake = False
+        self.assertEqual(schedule.execute("resume", DAY)["frameSchedule"], "enabled")
+
+    def test_failed_schedule_enable_save_reports_actual_persisted_hold_without_replay(self):
+        save = schedule.save_state
+        for after_replace in (False, True):
+            with self.subTest(after_replace=after_replace):
+                schedule.execute("off", DAY)
+                self.calls.clear()
+                def failed_save(state):
+                    enabling = state["frameSchedule"] == "enabled"
+                    if not enabling or after_replace:
+                        save(state)
+                    if enabling:
+                        raise OSError("synthetic schedule save failure")
+                with patch.object(schedule, "save_state", side_effect=failed_save):
+                    result = schedule.execute("resume", DAY)
+                expected = "enabled" if after_replace else "held"
+                self.assertEqual(result["frameSchedule"], expected)
+                self.assertEqual(self.intent()["frameSchedule"], expected)
+                self.assertIsNotNone(result["frame"]["error"])
+                self.assertEqual(sum("KEYCODE_WAKEUP" in call for call in self.calls), 1)
+
+    def test_no_saved_positive_brightness_is_not_guessed_but_frame_is_attempted(self):
+        (self.light / "brightness").write_text("0")
+        self.power = ASLEEP
+        result = schedule.execute("resume", DAY)
+        self.assertEqual(result["pi"]["observed"], "off")
+        self.assertIsNotNone(result["pi"]["error"])
+        self.assertEqual(result["frame"]["observed"], "on")
+
+    def test_all_entrypoints_share_existing_lock_and_never_replace_it(self):
+        lock_path = self.state / "control.lock"
+        inode = lock_path.stat().st_ino
+        with lock_path.open("r") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            for action in ("off", "resume", "status"):
+                self.assertEqual(schedule.execute(action, DAY)["desired"], "unknown")
+            with self.assertRaises(BlockingIOError): schedule.execute(None, DAY)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(lock_path.stat().st_ino, inode)
+        self.assertEqual(list(self.state.iterdir()), [lock_path])
+
+    def test_invalid_state_prevents_all_mutations_and_timer_wake(self):
+        (self.state / "intent.json").write_text('{"version": 1, "desired": "off"}')
+        for action in ("off", "resume", "status"):
+            result = schedule.execute(action, DAY)
+            self.assertEqual(result["desired"], "unknown")
+            self.assertIsNotNone(result["error"])
+        with self.assertRaises(ValueError): schedule.execute(None, DAY)
+        self.assertFalse(any("input" in call or "am" in call or "connect" in call for call in self.calls))
+        self.assertEqual((self.light / "brightness").read_text(), "31")
+
+    def test_status_with_missing_lock_never_creates_any_runtime_file(self):
+        (self.state / "control.lock").unlink()
+        result = schedule.execute("status", DAY)
+        self.assertEqual(result["desired"], "unknown")
+        self.assertIsNotNone(result["error"])
+        self.assertEqual(list(self.state.iterdir()), [])
+        self.assertEqual(self.calls, [])
+
+    def test_already_matching_brightness_is_not_written_again(self):
+        with patch.object(Path, "write_text") as write:
+            result = schedule.execute("resume", DAY)
+            self.assertIsNone(result["pi"]["error"])
+            write.assert_not_called()
+
+    def test_intent_save_failure_prevents_hardware_writes(self):
+        with patch.object(schedule, "save_state", side_effect=OSError("synthetic disk failure")):
+            result = schedule.execute("off", DAY)
+        self.assertIsNotNone(result["error"])
+        self.assertEqual(self.calls, [])
+        self.assertEqual((self.light / "brightness").read_text(), "31")
+
+    def test_unverified_actual_brightness_reports_error_without_touching_player(self):
+        (self.light / "actual_brightness").unlink()
+        (self.light / "actual_brightness").write_text("31")
+        result = schedule.execute("off", DAY)
+        self.assertEqual(result["pi"]["brightness"], 0)
+        self.assertEqual(result["pi"]["actualBrightness"], 31)
+        self.assertEqual(result["pi"]["observed"], "unknown")
+        self.assertIsNotNone(result["pi"]["error"])
+        self.assertEqual(result["frame"]["observed"], "off")
 
 
 if __name__ == "__main__":

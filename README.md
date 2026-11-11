@@ -89,7 +89,12 @@ Its brightness slider requires the native Android bridge; ordinary browsers show
 it as unavailable. See [Android integration](docs/photoframe-android.md) for the
 bridge contract and native security requirements.
 
-Daily display hours and pause/recovery commands: [P200 schedule](docs/photoframe-schedule.md).
+The trusted root page offers **Displays off** and **Resume displays** for the Pi
+DSI backlight and P200. Pi mpv keeps playing; manual off persists, and frame Resume
+honors 07:00–23:00 Europe/Helsinki. Separate Pi helper installation and host deployment
+are required. Display status is independent of the existing startup snapshot.
+See [display controls and P200 schedule](docs/photoframe-schedule.md) for intent versus
+observation, partial failures, installation, and recovery.
 
 ## Photoframe styling
 

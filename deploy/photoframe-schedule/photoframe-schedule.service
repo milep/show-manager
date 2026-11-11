@@ -8,7 +8,9 @@ Type=oneshot
 User=pi
 Group=pi
 Environment=HOME=/home/pi
-ExecStart=/usr/bin/python3 -B /opt/photoframe-schedule/photoframe-schedule.py
+StateDirectory=show-manager-displays
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -B /opt/photoframe-schedule/display-controls-v1.py
 TimeoutStartSec=60
 KillMode=control-group
 NoNewPrivileges=true

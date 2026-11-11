@@ -1,6 +1,6 @@
 import type { AccessMode, ApiStatus, DraftShow, LibraryState, PippalotAddResponse, QrDisplayStatus, YoutubeQueueSnapshot, YoutubeSearchResponse, YoutubeSearchResult, YoutubeSearchSuggestionsResponse } from "../../../shared/show-schema";
 
-import { photoframeImageUpdateSchema, photoframeTimeSchema } from "../../../shared/show-schema";
+import { displayControlRequestSchema, displaysStatusSchema, photoframeImageUpdateSchema, photoframeTimeSchema, type DisplayAction } from "../../../shared/show-schema";
 
 export async function fetchPhotoframeTime(signal: AbortSignal) {
   return photoframeTimeSchema.parse(await expectJson<unknown>("/api/photoframe/time", {
@@ -182,4 +182,18 @@ export function startPippalot() {
 
 export function clearYoutubeQueue() {
   return expectJson<YoutubeQueueSnapshot>("/api/youtube-queue/clear", { method: "POST" });
+}
+
+export async function fetchDisplaysStatus(signal?: AbortSignal) {
+  return displaysStatusSchema.parse(await expectJson<unknown>("/api/displays", {
+    signal: signal ?? null, cache: "no-store",
+  }));
+}
+
+export async function controlDisplays(action: DisplayAction) {
+  return displaysStatusSchema.parse(await expectJson<unknown>("/api/displays", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(displayControlRequestSchema.parse({ action })),
+  }));
 }

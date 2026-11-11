@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { DraftShow } from "../../../shared/show-schema";
 import { MediaLibrary } from "@/components/media-library";
+import { DisplayControls } from "@/components/display-controls";
 import { PippalotAddForm } from "@/components/pippalot-add-form";
 import { PhotoframeImageForm } from "@/components/photoframe-image-form";
 import { PlaylistEditor } from "@/components/playlist-editor";
@@ -227,6 +228,7 @@ export function ShowManagerApp({ initialSnapshot }: ShowManagerAppProps) {
         </div>
       </div>
 
+      <DisplayControls />
       <PippalotAddForm />
       <PhotoframeImageForm />
 
