@@ -103,6 +103,16 @@ installed tooling current when deliberately changing that contract. Preserve any
 existing recovery copies; [dependency storage](dependency-storage.md) identifies
 the retained previous unit. Source edits here do not activate this setup.
 
+For a separately approved **runtime-only pin cutover**, validate/review/commit the
+pin and policy first, require the exact runtime already installed, then run the
+host-tooling installer above and `./scripts/show-manager-restart.sh`. Keep the
+existing dependencies and built application unchanged; do not use ordinary deploy
+to bypass the runtime-pin restriction. Verify `/proc/<MainPID>/exe` resolves to the
+new pinned runtime (and that executable reports its exact version), independent
+`/system.slice/show-manager.service` ownership, loopback-only backend listening,
+fresh `/status` health and the unauthenticated public protected-path denial. Pin
+edits and launcher version output alone do not prove the live service changed.
+
 ## Pi and photoframe boundaries
 
 - **Slideshow:** [Pi installation](../README.md#raspberry-pi-player-install) is a

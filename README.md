@@ -552,10 +552,11 @@ launcher. Activating this tooling/unit requires explicit approval; source edits
 or a pin change alone do not update the installed unit or running process.
 See the [deployment runbook](docs/deployment.md).
 
-Stable Node.js `>=22.23.4 <23 || >=24.22.1 <25` is required. Normal npm
+Stable Node.js `>=22.23.5 <23 || >=24.22.3 <25` is required. Normal npm
 installs, builds, starts and dev commands reject older patches, prereleases and
 other majors. Upgrade Node before retrying; do not use npm `--force`,
 `--ignore-scripts` or an engine-strict override to bypass the policy.
+These floors include the [November 2026 Node security fixes](https://nodejs.org/en/blog/vulnerability/november-2026-security-releases).
 Run `npm run test:node` for the dependency-free admission regression tests.
 
 ```bash

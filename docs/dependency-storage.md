@@ -44,9 +44,11 @@ For an approved unit-only rollback, restore the intended retained file to
 `/etc/systemd/system/show-manager.service`, reload systemd, restart only
 `show-manager.service`, and repeat the direct health/ownership checks.
 
-The registered Node binary is volume-backed: the stable `/opt/node-v24.22.2`
-path resolves to `/mnt/HC_Volume_105934557/system-toolchains/node/24.22.2`, outside
+The registered Node binary is volume-backed: the stable `/opt/node-v24.22.3`
+path resolves to `/mnt/HC_Volume_105934557/system-toolchains/node/24.22.3`, outside
 the user-owned workspace. Shared mise/npm caches are also volume-backed through
-their documented paths. The exact pin and compatibility paths are unchanged.
+their documented paths. The exact project pin is `24.22.3`; retain the older
+`24.22.2` runtime/compatibility paths for other pinned callers and recovery, not
+as security-cleared execution targets.
 Do not delete retained caches/runtime copies as routine project work; shared
 placement and recovery are in the [host reference](../../server-management/SYSTEM.md#shared-installed-runtime-storage).

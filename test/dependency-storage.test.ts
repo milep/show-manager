@@ -20,7 +20,7 @@ async function fixture() {
     await mkdir(path.join(root, dir), { recursive: true });
   }
   await copyFile("scripts/with-node.sh", path.join(root, "scripts/with-node.sh"));
-  await writeFile(path.join(root, "mise.toml"), '[tools]\nnode = "24.22.2"\n');
+  await writeFile(path.join(root, "mise.toml"), '[tools]\nnode = "24.22.3"\n');
   async function executable(name: string, body: string) {
     const file = path.join(root, name);
     await writeFile(file, `#!/bin/bash\nset -eu\n${body}\n`);
@@ -36,7 +36,7 @@ async function fixture() {
   await executable("bin/node", 'echo FALLBACK > "$APP_LOG"');
   const env = {
     PATH: `${root}/bin:/usr/bin:/bin`, HOME: `${root}/home`,
-    FAKE_USER: "devops", FAKE_UUID: uuid, FAKE_RUNTIME: `${root}/runtime`, FAKE_VERSION: "v24.22.2", FAKE_MISSING: "0",
+    FAKE_USER: "devops", FAKE_UUID: uuid, FAKE_RUNTIME: `${root}/runtime`, FAKE_VERSION: "v24.22.3", FAKE_MISSING: "0",
     APP_LOG: `${root}/app.log`, MISE_LOG: `${root}/mise.log`, MOUNT_LOG: `${root}/mount.log`,
     NPM_CONFIG_CACHE: "/caller-cache", npm_config_cache: "/other-caller-cache",
     MISE_AUTO_INSTALL: "1",
@@ -56,7 +56,7 @@ describe("volume-backed project runtime", () => {
     const f = await fixture();
     await f.run();
     expect(await readFile(f.env.MOUNT_LOG, "utf8")).toBe(`--mountpoint ${volume} -rn -o UUID\n`);
-    expect(await readFile(f.env.MISE_LOG, "utf8")).toBe("--no-config where node@24.22.2\n");
+    expect(await readFile(f.env.MISE_LOG, "utf8")).toBe("--no-config where node@24.22.3\n");
     expect(await f.app()).toBe(`args=run check\nargc=2\ncwd=${f.root}\ncache=${volume}/workspace/cache/npm\nupper=unset\nnode=${f.root}/runtime/bin/node\nauto=0\n`);
   });
 
@@ -84,7 +84,7 @@ describe("volume-backed project runtime", () => {
   it("fails for an uninstalled pin without installing or using PATH fallback", async () => {
     const f = await fixture();
     await expect(f.run(undefined, { FAKE_MISSING: "1" })).rejects.toMatchObject({ stderr: expect.stringContaining("is not installed in mise") });
-    expect(await readFile(f.env.MISE_LOG, "utf8")).toBe("--no-config where node@24.22.2\n");
+    expect(await readFile(f.env.MISE_LOG, "utf8")).toBe("--no-config where node@24.22.3\n");
     await f.noApp();
   });
 
@@ -111,11 +111,11 @@ describe("volume-backed project runtime", () => {
 
   it("checks the installed executable's exact version", async () => {
     const f = await fixture();
-    await expect(f.run(undefined, { FAKE_VERSION: "v24.22.1" })).rejects.toMatchObject({ stderr: expect.stringContaining("does not match mise.toml") });
+    await expect(f.run(undefined, { FAKE_VERSION: "v24.22.2" })).rejects.toMatchObject({ stderr: expect.stringContaining("does not match mise.toml") });
     await f.noApp();
   });
 
-  it.each(['node = "24"\n', 'node = "24.22.2"\nnode = "24.22.1"\n'])("rejects a missing/nonunique exact pin", async (pin) => {
+  it.each(['node = "24"\n', 'node = "24.22.3"\nnode = "24.22.1"\n'])("rejects a missing/nonunique exact pin", async (pin) => {
     const f = await fixture();
     await writeFile(`${f.root}/mise.toml`, `[tools]\n${pin}`);
     await expect(f.run()).rejects.toMatchObject({ stderr: expect.stringContaining("Expected one exact Node version") });

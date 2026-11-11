@@ -1,7 +1,7 @@
 // Keep this dependency-free: npm runs it before dependencies are available.
 'use strict';
 
-const minimums = [[22, 23, 4], [24, 22, 1]];
+const minimums = [[22, 23, 5], [24, 22, 3]];
 const NODE_RANGE = minimums.map(([major, minor, patch]) => `>=${major}.${minor}.${patch} <${major + 1}`).join(' || ');
 
 function isSupportedNode(version) {
