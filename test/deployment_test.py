@@ -32,7 +32,7 @@ class DeploymentTest(unittest.TestCase):
         ops.CANCELLED = False
         ops.LOCK_FD = None
         ops.PHASE = 'preflight'
-        (self.root / 'mise.toml').write_text('[tools]\nnode = "24.22.2"\n')
+        (self.root / 'mise.toml').write_text('[tools]\nnode = "24.22.3"\n')
         (self.root / 'deploy/systemd').mkdir(parents=True)
         (self.root / 'deploy/systemd/show-manager.service').write_text('unit\n')
 
