@@ -122,7 +122,7 @@ class ScheduleTest(unittest.TestCase):
         with patch.object(schedule.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "device\n", "")) as run:
             self.assertEqual(schedule.adb("get-state"), "device")
         run.assert_called_once_with(
-            ["/usr/bin/adb", "-H", "127.0.0.1", "-P", "5037", "-s", "192.168.68.129:5555", "get-state"],
+            ["/usr/bin/adb", "-H", "127.0.0.1", "-P", "5037", "-s", "192.168.68.109:5555", "get-state"],
             capture_output=True, text=True, check=True, timeout=10)
 
     def test_adb_deadline_caps_each_child_and_expiry_prevents_new_commands(self):

@@ -15,7 +15,7 @@ import sys
 import time
 from zoneinfo import ZoneInfo
 
-FRAME = "192.168.68.129:5555"
+FRAME = "192.168.68.109:5555"
 APP = "com.showmanager.photoframe"
 COMPONENT = APP + "/.MainActivity"
 HELSINKI = ZoneInfo("Europe/Helsinki")

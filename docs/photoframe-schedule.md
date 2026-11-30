@@ -38,9 +38,11 @@ usable. Exit to Frameo lasts until the next enabled check; pause the timer for m
 Held checks do not contact the frame at all. Enabled schedule failures remain visible
 in the unit journal and the next scheduled check reconciles normally.
 
-Only `192.168.68.129:5555` is controlled, through the existing Pi ADB server on
-`127.0.0.1:5037`. Mutations may reconnect that serial, never start/restart shared ADB
-or scan. Wi-Fi ADB authorization may need manual recovery after device reboot.
+Only `192.168.68.109:5555` is controlled, through the existing Pi ADB server on
+`127.0.0.1:5037`. Reserve `192.168.68.109` for the frame in the router's DHCP
+settings; the helper uses a fixed address and cannot follow lease changes. Mutations
+may reconnect that serial, never start/restart shared ADB or scan. Wi-Fi ADB
+authorization may need manual recovery after device reboot.
 A hard-powered-off frame cannot be woken. The helper never changes frame brightness.
 
 ## Status and uncertainty

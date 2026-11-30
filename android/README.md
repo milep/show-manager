@@ -139,8 +139,8 @@ Installation/launch is a separate approved live operation. Copy the APK to the
 Pi and verify its checksum there first. From the Pi, target only the frame:
 
 ```sh
-adb -s 192.168.68.129:5555 install -r /path/on/pi/app-debug.apk
-adb -s 192.168.68.129:5555 shell am start -n com.showmanager.photoframe/.MainActivity
+adb -s 192.168.68.109:5555 install -r /path/on/pi/app-debug.apk
+adb -s 192.168.68.109:5555 shell am start -n com.showmanager.photoframe/.MainActivity
 ```
 
 Never restart shared ADB or operate the TV. Physical acceptance must check actual
@@ -188,8 +188,8 @@ installed, not as a build step. The test APK is
 After copying and verifying both APKs on the Pi:
 
 ```sh
-adb -s 192.168.68.129:5555 install -r /path/on/pi/app-debug-androidTest.apk
-adb -s 192.168.68.129:5555 shell am instrument -w \
+adb -s 192.168.68.109:5555 install -r /path/on/pi/app-debug-androidTest.apk
+adb -s 192.168.68.109:5555 shell am instrument -w \
   -e class com.showmanager.photoframe.PageFailureTest \
   com.showmanager.photoframe.test/android.test.InstrumentationTestRunner
 ```

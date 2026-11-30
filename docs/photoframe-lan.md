@@ -96,8 +96,8 @@ Capture a frame screenshot to confirm the page actually renders and updates.
 Open the browser remotely from the Pi (not the TV):
 
 ```sh
-adb -s 192.168.68.129:5555 shell input keyevent KEYCODE_WAKEUP
-adb -s 192.168.68.129:5555 shell am start \
+adb -s 192.168.68.109:5555 shell input keyevent KEYCODE_WAKEUP
+adb -s 192.168.68.109:5555 shell am start \
   -n com.android.browser/.BrowserActivity \
   -a android.intent.action.VIEW \
   -d http://192.168.68.126:8080/photoframe/
