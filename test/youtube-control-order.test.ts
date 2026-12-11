@@ -177,13 +177,17 @@ describe("authoritative YouTube control ordering", () => {
     expect(f.pause).not.toHaveBeenCalled();
   });
 
-  it("clear failure and missing Pippalot keep their existing resume-first semantics", async () => {
+  it("preserves paused intent when the Pippalot cache is missing", async () => {
     const f = await fixture();
     f.store.setAutomationPaused(true); f.add("GF3wagWwHjM");
     await expect(f.scheduler.loadPippalot()).rejects.toThrow("not cached");
-    expect(f.store.isAutomationPaused()).toBe(false);
+    expect(f.store.isAutomationPaused()).toBe(true);
     expect(f.store.getQueue().items).toHaveLength(1);
-    f.store.setAutomationPaused(true);
+  });
+
+  it("clear failure keeps its existing resume-first semantics", async () => {
+    const f = await fixture();
+    f.store.setAutomationPaused(true); f.add("GF3wagWwHjM");
     f.pause.mockRejectedValueOnce(new Error("fixture pause failed"));
     await expect(f.scheduler.clearQueue()).rejects.toThrow("fixture pause failed");
     expect(f.store.isAutomationPaused()).toBe(false);

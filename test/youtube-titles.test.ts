@@ -3,6 +3,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadOpenRouterKey, OPENROUTER_TITLE_MODEL, TITLE_INSTRUCTION, YoutubeTitleService } from "../server/src/services/youtube-title-service";
 import { YoutubeStore } from "../server/src/services/youtube-store";
@@ -36,11 +37,30 @@ const completion = (title: string) => Response.json({ choices: [{ finish_reason:
 const commandEvents = (stdout: string) => stdout.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
 
 // CLI fixture is a child-process native-fetch replacement; no sockets or credentials.
-async function scriptFixture(root: string) {
+async function scriptFixture(root: string, raceDb?: string) {
   const hook = path.join(root, "mock-fetch.mjs");
-  await writeFile(hook, `globalThis.fetch = async (url, options) => {
+  const raceSetup = raceDb ? `
+    import { YoutubeStore } from ${JSON.stringify(pathToFileURL(path.resolve("dist/server/src/services/youtube-store.js")).href)};
+    function changePippalot() {
+      const store = new YoutubeStore({ youtubeDbFile: ${JSON.stringify(raceDb)} });
+      try {
+        const add = (sourceId, title) => store.addToPippalot({ sourceId, title, url: 'https://youtu.be/' + sourceId });
+        add('NP0H491rRFU', 'Concurrent removal');
+        store.removeFromPippalot('NP0H491rRFU');
+        add('Kdg4DLAPC4A', 'Concurrent copy');
+        add('Tb0MC0jFv6M', 'Concurrent manual addition');
+      } finally { store.close(); }
+    }
+  ` : "";
+  await writeFile(hook, `${raceSetup}
+  let firstTitle = true;
+  globalThis.fetch = async (url, options) => {
     const address = String(url);
     if (address.includes('openrouter.ai')) {
+      if (firstTitle) {
+        firstTitle = false;
+        ${raceDb ? "await Promise.resolve(); changePippalot();" : ""}
+      }
       const body = JSON.parse(options.body);
       const title = body.messages[1].content;
       return Response.json({ choices: [{ message: { content: title === 'Guide to a Garden' ? title : 'Artist - Song (Live feat. Guest)' } }] });
@@ -49,7 +69,7 @@ async function scriptFixture(root: string) {
     if (address.includes('/playlistItems')) {
       const page = new URL(address).searchParams.get('pageToken');
       if (page && page !== 'second') throw new Error('Unexpected synthetic page token');
-      const ids = page ? ['NP0H491rRFU', 'Kdg4DLAPC4A'] : ['${videoId}', 'NP0H491rRFU'];
+      const ids = page ? ['NP0H491rRFU', 'Kdg4DLAPC4A'${raceDb ? ", 'ONj9cvHCado'" : ""}] : ['${videoId}', 'NP0H491rRFU'];
       return Response.json({ ...(page ? {} : { nextPageToken: 'second' }), items: ids.map(videoId => ({
         contentDetails: { videoId }, snippet: { title: 'Label - Artist - Song (OFFICIAL VIDEO)' },
       })) });
@@ -788,6 +808,8 @@ describe("YouTube title persistence and explicit cleanup", () => {
     db.prepare("update youtube_playlists set id = 'pippalot' where id = ?").run(playlist.id);
     store.addToPippalot({ sourceId: "Tb0MC0jFv6M", url: "https://youtu.be/Tb0MC0jFv6M", title: "Manual addition" });
     store.addToPippalot({ ...input, displayTitle: "Artist - Song" });
+    store.addToPippalot({ sourceId: "Kdg4DLAPC4A", url: "https://youtu.be/Kdg4DLAPC4A", title: "Removed source video" });
+    store.removeFromPippalot("Kdg4DLAPC4A");
     const playlistQuery = `select i.*, m.source_id from youtube_playlist_items i
       join youtube_media m on m.id = i.media_item_id where i.playlist_id = 'pippalot' order by i.position`;
     const before = db.prepare(playlistQuery).all();
@@ -799,21 +821,48 @@ describe("YouTube title persistence and explicit cleanup", () => {
     expect(appended.slice(0, before.length)).toEqual(before);
     expect(appended).toMatchObject([
       { source_id: "Tb0MC0jFv6M" }, { source_id: videoId },
-      { source_id: "NP0H491rRFU" }, { source_id: "Kdg4DLAPC4A" },
+      { source_id: "NP0H491rRFU" },
     ]);
     expect(db.prepare("select * from youtube_party_queue_items").all()).toEqual(queueBefore);
     const backup = new Database(first.backupFile, { readonly: true, fileMustExist: true });
     try {
       expect(backup.prepare(playlistQuery).all()).toEqual(before);
       expect(backup.prepare("select * from youtube_media order by id").all()).toEqual(mediaBefore);
+      expect(backup.prepare("select video_id from youtube_pippalot_exclusions").all()).toEqual([{ video_id: "Kdg4DLAPC4A" }]);
     } finally { backup.close(); }
     const second = JSON.parse((await run("pippalot-import-new.mjs", paths.youtubeDbFile)).stdout);
-    expect(first).toMatchObject({ pages: 2, fetched: 3, cachedBefore: 2, added: 2, cachedAfter: 4 });
-    expect(second).toMatchObject({ pages: 2, fetched: 3, cachedBefore: 4, added: 0, cachedAfter: 4, backupFile: null });
+    expect(first).toMatchObject({ pages: 2, fetched: 3, cachedBefore: 2, added: 1, cachedAfter: 3 });
+    expect(second).toMatchObject({ pages: 2, fetched: 3, cachedBefore: 3, added: 0, cachedAfter: 3, backupFile: null });
+    expect(db.prepare("select title, display_title from youtube_media where source_id = 'Kdg4DLAPC4A'").get()).toEqual({ title: "Removed source video", display_title: null });
     expect(db.prepare(playlistQuery).all()).toEqual(appended);
     expect(first.backupFile).toContain("backup-before-pippalot-import");
     expect(db.prepare("select title, display_title from youtube_media where source_id = 'NP0H491rRFU'").get()).toEqual({ title: input.title, display_title: "Artist - Song (Live feat. Guest)" });
     await run("youtube-backfill-confirmed.mjs", paths.youtubeDbFile);
     expect(db.prepare("select title, display_title, channel from youtube_confirmed_videos").get()).toEqual({ title: "Catalog original", display_title: "Artist - Song", channel: "New Channel" });
+  });
+
+  it("rechecks Pippalot exclusions, duplicates and position after waiting for metadata", async () => {
+    const { store, db, paths } = await fixture();
+    const playlist = store.createPlaylist("Pippalot");
+    db.prepare("update youtube_playlists set id = 'pippalot' where id = ?").run(playlist.id);
+    store.addToPippalot(input);
+    const run = await scriptFixture(paths.root, paths.youtubeDbFile);
+    const first = JSON.parse((await run("pippalot-import-new.mjs", paths.youtubeDbFile)).stdout);
+    expect(first).toMatchObject({ pages: 2, fetched: 4, cachedBefore: 3, added: 1, cachedAfter: 4 });
+    expect(db.prepare(`
+      select m.source_id, i.position from youtube_playlist_items i
+      join youtube_media m on m.id = i.media_item_id where i.playlist_id = 'pippalot' order by i.position
+    `).all()).toEqual([
+      { source_id: videoId, position: 1 },
+      { source_id: "Kdg4DLAPC4A", position: 2 },
+      { source_id: "Tb0MC0jFv6M", position: 3 },
+      { source_id: "ONj9cvHCado", position: 4 },
+    ]);
+    expect(db.prepare("select source_id, title, display_title from youtube_media where source_id in ('NP0H491rRFU', 'Kdg4DLAPC4A') order by source_id").all()).toEqual([
+      { source_id: "Kdg4DLAPC4A", title: "Concurrent copy", display_title: null },
+      { source_id: "NP0H491rRFU", title: "Concurrent removal", display_title: null },
+    ]);
+    const second = JSON.parse((await run("pippalot-import-new.mjs", paths.youtubeDbFile)).stdout);
+    expect(second).toMatchObject({ cachedBefore: 4, added: 0, cachedAfter: 4, backupFile: null });
   });
 });

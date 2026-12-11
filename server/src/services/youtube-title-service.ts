@@ -79,6 +79,13 @@ export class YoutubeTitleService {
   ) {}
 
   async prepare(input: AddYoutubeMediaInput, options: { refreshDisplay?: boolean; confirmedSource?: boolean; signal?: AbortSignal } = {}): Promise<AddYoutubeMediaInput> {
+    const { media, requiresArtistSong } = await this.prepareMetadata(input, options);
+    options.signal?.throwIfAborted();
+    this.store.saveVideoTitle(input.sourceId, { title: media.title, displayTitle: media.displayTitle }, { replaceDisplay: Boolean(options.refreshDisplay), requiresArtistSong });
+    return media;
+  }
+
+  async prepareMetadata(input: AddYoutubeMediaInput, options: { refreshDisplay?: boolean; confirmedSource?: boolean; signal?: AbortSignal } = {}) {
     options.signal?.throwIfAborted();
     const stored = this.store.getVideoTitle(input.sourceId);
     // ID-only/video-shaped additions must retain the known stored music role.
@@ -123,8 +130,7 @@ export class YoutubeTitleService {
       if (requiresArtistSong && !hasArtistSongParts(displayTitle)) displayTitle = null;
     }
     options.signal?.throwIfAborted();
-    this.store.saveVideoTitle(input.sourceId, { title, displayTitle }, { replaceDisplay: Boolean(options.refreshDisplay), requiresArtistSong });
-    return { ...input, title, channel, displayTitle };
+    return { media: { ...input, title, channel, displayTitle }, requiresArtistSong };
   }
 
   private async clean(title: string, signal?: AbortSignal): Promise<string | null> {

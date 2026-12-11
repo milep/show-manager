@@ -1,6 +1,6 @@
 import type { AccessMode, ApiStatus, DraftShow, LibraryState, PippalotAddResponse, QrDisplayStatus, YoutubeQueueSnapshot, YoutubeSearchResponse, YoutubeSearchResult, YoutubeSearchSuggestionsResponse } from "../../../shared/show-schema";
 
-import { displayControlRequestSchema, displaysStatusSchema, photoframeImageUpdateSchema, photoframeTimeSchema, type DisplayAction } from "../../../shared/show-schema";
+import { displayControlRequestSchema, displaysStatusSchema, photoframeImageUpdateSchema, photoframeTimeSchema, pippalotItemsResponseSchema, type DisplayAction } from "../../../shared/show-schema";
 
 export async function fetchPhotoframeTime(signal: AbortSignal) {
   return photoframeTimeSchema.parse(await expectJson<unknown>("/api/photoframe/time", {
@@ -24,7 +24,7 @@ export type ShowManagerSnapshot = {
   qrDisplay: QrDisplayStatus;
 };
 
-async function expectJson<T>(input: RequestInfo, init?: RequestInit): Promise<T> {
+async function expectOk(input: RequestInfo, init?: RequestInit) {
   const response = await fetch(input, init);
   if (!response.ok) {
     let message = `Request failed: ${response.status}`;
@@ -38,7 +38,11 @@ async function expectJson<T>(input: RequestInfo, init?: RequestInit): Promise<T>
     }
     throw new Error(message);
   }
+  return response;
+}
 
+async function expectJson<T>(input: RequestInfo, init?: RequestInit): Promise<T> {
+  const response = await expectOk(input, init);
   try {
     return (await response.json()) as T;
   } catch {
@@ -166,6 +170,21 @@ export function playYoutubePlayback() {
 
 export function startYoutubeRadio() {
   return expectJson<{ queued: number }>("/api/youtube-queue/radio", { method: "POST" });
+}
+
+export async function fetchPippalotItems(signal: AbortSignal) {
+  return pippalotItemsResponseSchema.parse(await expectJson<unknown>("/api/youtube/playlists/pippalot/items", {
+    signal,
+    cache: "no-store",
+  }));
+}
+
+export async function removePippalotVideo(videoId: string) {
+  const response = await expectOk(`/api/youtube/playlists/pippalot/items/${encodeURIComponent(videoId)}`, {
+    method: "DELETE",
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (response.status !== 204) throw new Error("Unexpected removal response.");
 }
 
 export function addToPippalot(url: string) {

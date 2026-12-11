@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
-import type { PippalotAddResponse, YoutubeConfirmedVideoInput, YoutubeConfirmedVideosImportResponse, YoutubeMediaItem, YoutubePlaybackStatus, YoutubePlaylist, YoutubeQueueItem, YoutubeQueueState, YoutubeSearchResult } from "../../../shared/show-schema.js";
+import type { PippalotAddResponse, PippalotItemsResponse, YoutubeConfirmedVideoInput, YoutubeConfirmedVideosImportResponse, YoutubeMediaItem, YoutubePlaybackStatus, YoutubePlaylist, YoutubeQueueItem, YoutubeQueueState, YoutubeSearchResult } from "../../../shared/show-schema.js";
 import type { DataRootPaths } from "./data-root.js";
 import { ensureYoutubeTitleColumns, hasArtistSongParts, readYoutubeTitle, saveYoutubeTitle, type StoredYoutubeTitle, type StoredYoutubeTitleMetadata, type SaveYoutubeTitleOptions } from "./youtube-title-storage.js";
 
@@ -417,12 +417,48 @@ export class YoutubeStore {
       .map(mapConfirmedVideoSearchResult);
   }
 
-  addToPippalot(input: AddYoutubeMediaInput): PippalotAddResponse {
+  listPippalotItems(): PippalotItemsResponse {
+    this.requirePippalotPlaylist();
+    const rows = this.db.prepare(`
+      select m.source_id, m.title, m.display_title
+      from youtube_playlist_items i
+      join youtube_media m on m.id = i.media_item_id
+      where i.playlist_id = ?
+      order by i.position, i.id
+    `).all(PIPPALOT_PLAYLIST_ID) as Array<Pick<MediaRow, "source_id" | "title" | "display_title">>;
+    const seen = new Set<string>();
+    const items = rows.flatMap((row) => {
+      if (seen.has(row.source_id)) return [];
+      seen.add(row.source_id);
+      return [{ videoId: row.source_id, title: row.display_title?.trim() || row.title?.trim() || row.source_id }];
+    });
+    return { items };
+  }
+
+  removeFromPippalot(videoId: string): boolean {
+    return this.db.transaction(() => {
+      const deleted = this.db.prepare(`
+        delete from youtube_playlist_items
+        where playlist_id = ? and media_item_id in (select id from youtube_media where source_id = ?)
+      `).run(PIPPALOT_PLAYLIST_ID, videoId);
+      if (!deleted.changes) return this.isPippalotExcluded(videoId);
+
+      this.db.prepare("insert into youtube_pippalot_exclusions (video_id) values (?) on conflict(video_id) do nothing").run(videoId);
+      this.db.prepare("update youtube_playlists set updated_at = ? where id = ?").run(nowIso(), PIPPALOT_PLAYLIST_ID);
+      return true;
+    }).immediate();
+  }
+
+  requirePippalotAddAllowed(videoId: string): void {
+    if (this.isPippalotExcluded(videoId)) {
+      throw new PippalotPlaylistError("This video was permanently removed from Pippalot.");
+    }
+    this.requirePippalotPlaylist();
+  }
+
+  addToPippalot(input: AddYoutubeMediaInput, requiresArtistSong = false): PippalotAddResponse {
     const append = this.db.transaction(() => {
-      const playlist = this.db.prepare("select 1 from youtube_playlists where id = ?").get(PIPPALOT_PLAYLIST_ID);
-      if (!playlist) {
-        throw new PippalotPlaylistError("Pippalot playlist is not cached.");
-      }
+      this.requirePippalotAddAllowed(input.sourceId);
       const duplicate = this.db.prepare(`
         select 1
         from youtube_playlist_items i
@@ -430,6 +466,7 @@ export class YoutubeStore {
         where i.playlist_id = ? and m.source_id = ?
         limit 1
       `).get(PIPPALOT_PLAYLIST_ID, input.sourceId);
+      this.saveVideoTitle(input.sourceId, { title: input.title ?? null, displayTitle: input.displayTitle ?? null }, { requiresArtistSong });
       if (duplicate) {
         return { outcome: "duplicate" as const, videoId: input.sourceId };
       }
@@ -444,14 +481,21 @@ export class YoutubeStore {
       this.db.prepare("update youtube_playlists set updated_at = ? where id = ?").run(now, PIPPALOT_PLAYLIST_ID);
       return { outcome: "added" as const, videoId: input.sourceId };
     });
-    return append();
+    return append.immediate();
+  }
+
+  private isPippalotExcluded(videoId: string): boolean {
+    return Boolean(this.db.prepare("select 1 from youtube_pippalot_exclusions where video_id = ?").get(videoId));
+  }
+
+  private requirePippalotPlaylist(): void {
+    if (!this.db.prepare("select 1 from youtube_playlists where id = ?").get(PIPPALOT_PLAYLIST_ID)) {
+      throw new PippalotPlaylistError("Pippalot playlist is not cached.");
+    }
   }
 
   loadPippalotToQueue(): { queued: number } {
-    const playlist = this.db.prepare("select 1 from youtube_playlists where id = ?").get(PIPPALOT_PLAYLIST_ID);
-    if (!playlist) {
-      throw new PippalotPlaylistError("Pippalot playlist is not cached.");
-    }
+    this.requirePippalotPlaylist();
     const rows = this.db.prepare("select media_item_id from youtube_playlist_items where playlist_id = ? order by position asc").all(PIPPALOT_PLAYLIST_ID) as Array<{ media_item_id: string }>;
     if (!rows.length) {
       throw new PippalotPlaylistError("Pippalot playlist is empty.");
@@ -640,6 +684,10 @@ export class YoutubeStore {
         media_item_id text not null references youtube_media(id),
         position integer not null,
         added_at text not null
+      );
+
+      create table if not exists youtube_pippalot_exclusions (
+        video_id text primary key not null
       );
 
       create table if not exists youtube_party_queue_items (

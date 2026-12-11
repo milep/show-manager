@@ -170,6 +170,13 @@ export const pippalotAddResponseSchema = z.object({
   videoId: youtubeVideoIdSchema,
 });
 
+export const pippalotItemsResponseSchema = z.object({
+  items: z.array(z.object({
+    videoId: youtubeVideoIdSchema,
+    title: z.string().min(1),
+  })),
+});
+
 export const youtubeSearchResponseSchema = z.object({
   results: z.array(youtubeSearchResultSchema),
   warnings: z.array(z.string()),
@@ -253,6 +260,7 @@ export type YoutubeConfirmedVideoInput = z.infer<typeof youtubeConfirmedVideoInp
 export type YoutubeConfirmedVideosImportResponse = z.infer<typeof youtubeConfirmedVideosImportResponseSchema>;
 export type PippalotAddRequest = z.infer<typeof pippalotAddRequestSchema>;
 export type PippalotAddResponse = z.infer<typeof pippalotAddResponseSchema>;
+export type PippalotItemsResponse = z.infer<typeof pippalotItemsResponseSchema>;
 export type YoutubeSearchResponse = z.infer<typeof youtubeSearchResponseSchema>;
 export type YoutubeSearchSuggestionsResponse = z.infer<typeof youtubeSearchSuggestionsResponseSchema>;
 export type YoutubeQueueItem = z.infer<typeof youtubeQueueItemSchema>;

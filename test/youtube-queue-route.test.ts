@@ -453,6 +453,7 @@ describe("youtube queue route", () => {
     const { app, youtubeStore, paths, getTicks } = await makeApp();
     seedPippalot(paths.youtubeDbFile);
     youtubeStore.addToQueue({ sourceId: "Tb0MC0jFv6M", url: "https://www.youtube.com/watch?v=Tb0MC0jFv6M" });
+    youtubeStore.setAutomationPaused(true);
     const orders = new Set<string>();
 
     for (let attempt = 0; attempt < 12; attempt += 1) {
@@ -465,7 +466,144 @@ describe("youtube queue route", () => {
     }
 
     expect(orders.size).toBeGreaterThan(1);
+    expect(youtubeStore.isAutomationPaused()).toBe(false);
     expect(getTicks()).toBe(12);
+  });
+
+  it("lists saved videos for trusted access only and validates removal targets", async () => {
+    const { app, paths, youtubeStore } = await makeApp();
+    const items = "/api/youtube/playlists/pippalot/items";
+    const videoId = "GF3wagWwHjM";
+    const missingId = "Tb0MC0jFv6M";
+    seedPippalot(paths.youtubeDbFile, [videoId]);
+    youtubeStore.saveVideoTitle(videoId, { title: null, displayTitle: "Artist - Saved song" });
+
+    await request(app).get(items).set("x-show-manager-access", "public").expect(403);
+    await request(app).delete(`${items}/${videoId}`).set("x-show-manager-access", "public").expect(403);
+    await request(app).delete(`${items}/invalid-id`).expect(400);
+    await request(app).delete(`${items}/${missingId}`).expect(404);
+    await request(app).get(items).expect(200, { items: [{ videoId, title: "Artist - Saved song" }] });
+    await request(app).post(items).send({ url: `https://youtu.be/${missingId}` }).expect(201);
+    await request(app).get(items).expect(200, { items: [{ videoId, title: "Artist - Saved song" }, { videoId: missingId, title: missingId }] });
+  });
+
+  it("permanently removes all Pippalot memberships for a video without editing any other data", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    const { app, paths, youtubeStore, getTicks, playbackActions, scheduler } = await makeApp(undefined, true, fetchMock);
+    const items = "/api/youtube/playlists/pippalot/items";
+    const removedId = "GF3wagWwHjM";
+    const remainingId = "Kdg4DLAPC4A";
+    seedPippalot(paths.youtubeDbFile, [removedId, remainingId]);
+    const otherPlaylist = youtubeStore.createPlaylist("Other saved playlist");
+    youtubeStore.importConfirmedVideos([{ videoId: removedId, title: "Confirmed video" }]);
+    const db = new Database(paths.youtubeDbFile);
+    try {
+      const membership = db.prepare("insert into youtube_playlist_items (id, playlist_id, media_item_id, position, added_at) values (?, ?, 'pippalot-media-0', ?, ?)");
+      membership.run("duplicate", PIPPALOT_PLAYLIST_ID, 3, "2026-01-01T00:00:00.000Z");
+      membership.run("unrelated", otherPlaylist.id, 1, "2026-01-01T00:00:00.000Z");
+      youtubeStore.loadPlaylistToQueue(PIPPALOT_PLAYLIST_ID);
+      const playing = youtubeStore.firstPending();
+      if (!playing) throw new Error("Expected a seeded queue item.");
+      youtubeStore.markPlaying(playing.id);
+      youtubeStore.setAutomationPaused(true);
+      const queueBefore = youtubeStore.getQueue();
+      const sharedData = () => ({
+        media: db.prepare("select * from youtube_media order by id").all(),
+        confirmed: db.prepare("select * from youtube_confirmed_videos order by id").all(),
+        otherItems: db.prepare("select * from youtube_playlist_items where playlist_id = ? order by position").all(otherPlaylist.id),
+        otherPlaylist: db.prepare("select * from youtube_playlists where id = ?").get(otherPlaylist.id),
+      });
+      const before = sharedData();
+      await request(app).get(items).expect(200, { items: [
+        { videoId: removedId, title: "Pippalot 1" }, { videoId: remainingId, title: "Pippalot 2" },
+      ] });
+      await request(app).delete(`${items}/${removedId}`).expect(204);
+      await request(app).delete(`${items}/${removedId}`).expect(204);
+      await request(app).get(items).expect(200, { items: [{ videoId: remainingId, title: "Pippalot 2" }] });
+      await request(app).post(items).send({ url: `https://youtu.be/${removedId}` }).expect(409);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(sharedData()).toEqual(before);
+      expect(youtubeStore.getQueue()).toEqual(queueBefore);
+      expect(youtubeStore.isAutomationPaused()).toBe(true);
+      expect(getTicks()).toBe(0);
+      expect(playbackActions).toEqual([]);
+
+      const reopened = new YoutubeStore(paths);
+      try {
+        expect(reopened.getQueue()).toEqual(queueBefore);
+        expect(reopened.isAutomationPaused()).toBe(true);
+        expect(() => reopened.addToPippalot({ sourceId: removedId, url: `https://youtu.be/${removedId}` })).toThrow(/permanently removed/i);
+        expect(reopened.loadPippalotToQueue()).toEqual({ queued: 1 });
+        expect(reopened.getQueue().items.map((item) => item.videoId)).toEqual([remainingId]);
+        expect(reopened.loadPlaylistToQueue(PIPPALOT_PLAYLIST_ID, "replace").items.map((item) => item.videoId)).toEqual([remainingId]);
+        expect(reopened.loadPlaylistToQueue(otherPlaylist.id, "replace").items.map((item) => item.videoId)).toEqual([removedId]);
+      } finally { reopened.close(); }
+
+      await request(app).delete(`${items}/${remainingId}`).expect(204);
+      await request(app).get(items).expect(200, { items: [] });
+      await request(app).post("/api/youtube-queue/pippalot").expect(409);
+      expect(youtubeStore.isAutomationPaused()).toBe(true);
+      await scheduler.tick();
+      expect(youtubeStore.firstPending()?.videoId).toBe(removedId);
+      expect(getTicks()).toBe(0);
+    } finally { db.close(); }
+  });
+
+  it("keeps Pippalot membership if its exclusion cannot be saved", async () => {
+    const { app, paths } = await makeApp();
+    const videoId = "GF3wagWwHjM";
+    const items = "/api/youtube/playlists/pippalot/items";
+    seedPippalot(paths.youtubeDbFile, [videoId]);
+    const db = new Database(paths.youtubeDbFile);
+    try {
+      db.exec(`
+        create trigger reject_exclusion before insert on youtube_pippalot_exclusions
+        begin select raise(abort, 'synthetic write failure'); end;
+      `);
+      await request(app).delete(`${items}/${videoId}`).expect(500);
+      await request(app).get(items).expect(200, { items: [{ videoId, title: "Pippalot 1" }] });
+    } finally { db.close(); }
+  });
+
+  it("rejects an Add that was awaiting metadata when the same video was removed", async () => {
+    const metadata = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    const fetchMock = vi.fn<typeof fetch>().mockImplementationOnce(() => {
+      started.resolve();
+      return metadata.promise;
+    }).mockResolvedValueOnce(Response.json({ choices: [{ message: { content: "Artist - Song" } }] }));
+    const { app, paths, youtubeStore } = await makeApp(undefined, true, fetchMock);
+    const videoId = "GF3wagWwHjM";
+    const items = "/api/youtube/playlists/pippalot/items";
+    seedPippalot(paths.youtubeDbFile, [videoId]);
+    const titleBefore = youtubeStore.getVideoTitle(videoId);
+    const add = request(app).post(items).send({ url: `https://youtu.be/${videoId}` }).then((response) => response);
+    let removed;
+    try {
+      await Promise.race([started.promise, add.then(() => { throw new Error("Add did not wait for metadata."); })]);
+      removed = await request(app).delete(`${items}/${videoId}`);
+    } finally {
+      metadata.resolve(Response.json({ title: "Artist - Song (Official Video)" }));
+      await add;
+    }
+    expect(removed?.status).toBe(204);
+    expect((await add).status).toBe(409);
+    await request(app).get(items).expect(200, { items: [] });
+    expect(youtubeStore.getVideoTitle(videoId)).toEqual(titleBefore);
+  });
+
+  it("repairs title metadata on duplicate Add without duplicating a membership", async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ title: "Artist - Song (Official Video)" }))
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: "Artist - Song" } }] }));
+    const { app, paths } = await makeApp(undefined, true, fetchMock);
+    const videoId = "GF3wagWwHjM";
+    const items = "/api/youtube/playlists/pippalot/items";
+    seedPippalot(paths.youtubeDbFile, [videoId]);
+
+    await request(app).post(items).send({ url: `https://youtu.be/${videoId}` }).expect(200, { outcome: "duplicate", videoId });
+    await request(app).get(items).expect(200, { items: [{ videoId, title: "Artist - Song" }] });
+    await request(app).post("/api/youtube-queue/pippalot").expect(200, { queued: 1 });
   });
 
   it("keeps Pippalot trusted-only", async () => {

@@ -284,9 +284,16 @@ curl -s -X POST http://127.0.0.1:4791/api/youtube/playlists/pippalot/items \
   -d '{"url":"https://youtu.be/GF3wagWwHjM"}'
 ```
 
-The trusted root page exposes the same action near the top.
+The trusted root page has an **Add to Pippalot** form.
 Links normalize by YouTube video ID.
-Duplicate Pippalot items stay unchanged.
+Adding a duplicate does not add another entry.
+
+Select **Edit Pippalot** on the trusted root page to see the saved videos.
+To remove a video, select **Remove** and confirm permanent removal.
+This removes all saved Pippalot entries for that video ID and blocks Add and source imports from restoring it.
+It changes future Pippalot loads only.
+It does not change the active queue, playback, pause, shared video data, or other saved playlists.
+If the editor cannot confirm a removal, reload the saved list before you try again.
 
 Append newly added source items manually:
 
@@ -295,10 +302,10 @@ sudo node scripts/pippalot-import-new.mjs
 ```
 
 The script follows every playlist page.
-The script adds only missing video IDs.
-Existing cached items remain unchanged.
-Manual cache additions remain unchanged.
-Source deletions remain cached.
+The script adds only missing video IDs that were not permanently removed from Pippalot.
+Existing cached items and manual additions remain unchanged.
+Videos deleted at the source remain cached unless you remove them in the editor.
+Start the upgraded Show Manager service once before the first import so it can create the exclusion table.
 The script creates a SQLite backup before writes.
 Run the script again after completion.
 A successful second run reports `added: 0`.
@@ -440,7 +447,8 @@ The existing queue scheduler still runs normally and honors persisted pause.
 Presenter, browser controls, ticks, and active-queue edits share scheduler ordering.
 Pause persists only after ADB succeeds. Play resumes intent before ADB.
 Skip with no pending item does not stop the TV.
-Browser clear, radio, and Pippalot keep their existing behavior.
+Browser clear and radio keep their existing behavior.
+Starting Pippalot resumes playback only after the queue replacement succeeds.
 The existing authenticated `/api/tv/power-toggle` still sends a raw toggle and returns `{ ok: true }`;
 it now cancels pending/active Chain preparation and shares scheduler ordering.
 Chain and Windows never send a power toggle or schedule future actions.

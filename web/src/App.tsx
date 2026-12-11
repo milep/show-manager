@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import type { AccessMode } from "../../shared/show-schema";
+import { PippalotEditor } from "@/components/pippalot-editor";
 import { PlaylistManagerMock } from "@/components/playlist-manager-mock";
 import { ShowManagerApp } from "@/components/show-manager-app";
 import { Card, CardContent } from "@/components/ui/card";
 import { fetchAccessMode, fetchShowManagerSnapshot, type ShowManagerSnapshot } from "@/lib/api";
 
 const playlistManagerPath = "/playlist-manager";
+const pippalotEditorPath = "/pippalot";
 
 export default function App() {
   const [routePath, setRoutePath] = useState(window.location.pathname);
@@ -24,7 +26,7 @@ export default function App() {
       if (nextRoutePath !== window.location.pathname) {
         window.history.replaceState(null, "", nextRoutePath);
       }
-      if (nextAccessMode.access === "trusted" && nextRoutePath !== playlistManagerPath) {
+      if (nextAccessMode.access === "trusted" && nextRoutePath !== playlistManagerPath && nextRoutePath !== pippalotEditorPath) {
         setShowSnapshot(await fetchShowManagerSnapshot());
       }
       setRoutePath(nextRoutePath);
@@ -43,6 +45,10 @@ export default function App() {
 
   if (showPlaylistManager || accessMode.access === "public") {
     return <PlaylistManagerMock showBackLink={accessMode.access === "trusted"} />;
+  }
+
+  if (routePath === pippalotEditorPath) {
+    return <PippalotEditor />;
   }
 
   if (!showSnapshot) {

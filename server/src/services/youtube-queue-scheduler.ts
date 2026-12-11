@@ -93,7 +93,7 @@ export class YoutubeQueueScheduler {
           await this.adbYoutubeController.prepareYoutube(controller.signal);
           controller.signal.throwIfAborted();
           this.preparations.delete(controller); // synchronous queue commit boundary
-          await this.commitPippalot(false);
+          await this.commitPippalot();
           // Capture this tick before another serialized operation can change status.
           return { outcome: "completed", playbackError: this.lastError };
         } else {
@@ -164,15 +164,13 @@ export class YoutubeQueueScheduler {
   }
 
   loadPippalot(): Promise<{ queued: number }> {
-    return this.serialize(() => this.commitPippalot(true));
+    return this.serialize(() => this.commitPippalot());
   }
 
-  private async commitPippalot(resumeBeforeLoad: boolean): Promise<{ queued: number }> {
-    // Browser retains its original resume-first behavior. Presenter failure
-    // before a successful cache transaction must preserve persisted pause.
-    if (resumeBeforeLoad) this.store.setAutomationPaused(false);
+  private async commitPippalot(): Promise<{ queued: number }> {
+    // If the load fails, do not let the next tick resume the previous queue.
     const result = this.store.loadPippalotToQueue();
-    if (!resumeBeforeLoad) this.store.setAutomationPaused(false);
+    this.store.setAutomationPaused(false);
     await this.runTick(); // Existing launch failure/retry and lastError semantics.
     return result;
   }

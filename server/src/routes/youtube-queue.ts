@@ -285,17 +285,45 @@ export function createYoutubeQueueRouter(services: AppServices) {
     response.status(204).send();
   });
 
+  router.get("/api/youtube/playlists/pippalot/items", (request, response, next) => {
+    try {
+      if (!requireTrusted(request, response)) return;
+      response.set("Cache-Control", "no-store").json(services.youtubeStore.listPippalotItems());
+    } catch (error) {
+      if (error instanceof PippalotPlaylistError) {
+        response.status(409).json({ error: error.message });
+        return;
+      }
+      next(error);
+    }
+  });
+
+  router.delete("/api/youtube/playlists/pippalot/items/:videoId", (request, response, next) => {
+    try {
+      if (!requireTrusted(request, response)) return;
+      const videoId = youtubeVideoIdSchema.parse(request.params.videoId);
+      if (!services.youtubeStore.removeFromPippalot(videoId)) {
+        response.status(404).json({ error: "This video is not saved in Pippalot." });
+        return;
+      }
+      response.status(204).send();
+    } catch (error) {
+      handleYoutubeInputError(error, response, next);
+    }
+  });
+
   router.post("/api/youtube/playlists/pippalot/items", async (request, response, next) => {
     try {
       if (!requireTrusted(request, response)) return;
       const body = pippalotAddRequestSchema.parse(request.body);
       const parsed = parseYoutubeLink(body.url);
-      const input = await services.youtubeTitleService.prepare({
+      services.youtubeStore.requirePippalotAddAllowed(parsed.videoId);
+      const { media, requiresArtistSong } = await services.youtubeTitleService.prepareMetadata({
         sourceId: parsed.videoId,
         url: parsed.canonicalUrl,
         kind: "video",
       });
-      const result = services.youtubeStore.addToPippalot(input);
+      const result = services.youtubeStore.addToPippalot(media, requiresArtistSong);
       response.status(result.outcome === "added" ? 201 : 200).json(result);
     } catch (error) {
       if (error instanceof PippalotPlaylistError) {

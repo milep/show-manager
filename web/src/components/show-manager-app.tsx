@@ -216,6 +216,9 @@ export function ShowManagerApp({ initialSnapshot }: ShowManagerAppProps) {
           <Button type="button" variant="secondary" onClick={() => void handlePippalot()} disabled={pippalotBusy}>
             Pippalot
           </Button>
+          <Button asChild variant="outline">
+            <a href="/pippalot">Edit Pippalot</a>
+          </Button>
           <Button type="button" variant="outline" onClick={() => void handleClearQueue()} disabled={queueBusy}>
             Clear party list
           </Button>
