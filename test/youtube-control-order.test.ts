@@ -94,11 +94,12 @@ describe("authoritative YouTube control ordering", () => {
       const f = await fixture();
       const before = ["GF3wagWwHjM", "Kdg4DLAPC4A"];
       if (operation === "shuffle") {
-        before.push("Tb0MC0jFv6M");
+        before.push("Kdg4DLAPC4A", "Tb0MC0jFv6M");
         vi.spyOn(Math, "random").mockReturnValue(0);
       }
       for (const id of before) f.add(id);
-      const selected = f.store.firstPending()!;
+      const [selected, first, second, third] = f.store.getQueue().items;
+      if (!selected) throw new Error("Missing selected queue entry");
       f.store.importConfirmedVideos([{ videoId: "NP0H491rRFU" }]);
       const playlist = f.store.createPlaylist("empty fixture");
       const barrier = deferred();
@@ -129,8 +130,11 @@ describe("authoritative YouTube control ordering", () => {
         else if (operation === "radio") expect(ids).toEqual(["NP0H491rRFU"]);
         else if (operation === "add-next") expect(ids).toEqual(["GF3wagWwHjM", "NP0H491rRFU", "Kdg4DLAPC4A"]);
         else if (operation === "shuffle") {
-          expect(ids).toEqual(["GF3wagWwHjM", "Tb0MC0jFv6M", "Kdg4DLAPC4A"]);
+          if (!first || !second || !third) throw new Error("Missing pending queue entries");
+          expect(f.store.getQueue().items.map((item) => item.id)).toEqual([selected.id, second.id, third.id, first.id]);
           expect(f.store.getQueue().currentItemId).toBe(selected.id);
+          expect(f.store.isAutomationPaused()).toBe(false);
+          expect(f.events).toEqual(["launch:GF3wagWwHjM"]);
         } else expect(ids).toEqual(before);
         if (operation === "clear") expect(f.events).toEqual(["launch:GF3wagWwHjM", "pause"]);
         if (operation === "pippalot-missing") expect(result).toBeInstanceOf(Error);

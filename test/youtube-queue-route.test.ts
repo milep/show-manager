@@ -684,21 +684,31 @@ describe("youtube queue route", () => {
     expect(getTicks()).toBe(0);
   });
 
-  it("loads confirmed videos as radio queue", async () => {
+  it("lets trusted Radio replace the queue with a random permutation of the confirmed catalog", async () => {
     const { app, youtubeStore, getTicks } = await makeApp();
-    youtubeStore.importConfirmedVideos([
-      { videoId: "NP0H491rRFU", title: "IMMORTAL - Blashyrkh", channel: "Immortal" },
-      { videoId: "Kdg4DLAPC4A", title: "Septicflesh - Portrait", channel: "Season of Mist" },
-    ]);
+    const ids = ["GF3wagWwHjM", "Kdg4DLAPC4A", "NP0H491rRFU"];
+    youtubeStore.importConfirmedVideos(ids.map((videoId) => ({ videoId })));
+    youtubeStore.addToQueue({ sourceId: "Tb0MC0jFv6M", url: "https://youtu.be/Tb0MC0jFv6M" });
+    youtubeStore.setAutomationPaused(true);
+    const route = "/api/youtube-queue/radio";
+    await request(app).post(route).set("x-show-manager-access", "public").send({}).expect(403);
+    expect(youtubeStore.getQueue().items.map((item) => item.videoId)).toEqual(["Tb0MC0jFv6M"]);
+    expect(getTicks()).toBe(0);
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.99);
+    try {
+      await request(app).post(route).send({}).expect(200, { queued: 3 });
+      const order = youtubeStore.getQueue().items.map((item) => item.videoId);
+      expect([...order].sort()).toEqual(ids);
+      expect(youtubeStore.isAutomationPaused()).toBe(false);
+      expect(getTicks()).toBe(1);
 
-    const publicResponse = await request(app).post("/api/youtube-queue/radio").set("x-show-manager-access", "public").send({});
-    const trustedResponse = await request(app).post("/api/youtube-queue/radio").send({});
-
-    expect(publicResponse.status).toBe(403);
-    expect(trustedResponse.status).toBe(200);
-    expect(trustedResponse.body).toEqual({ queued: 2 });
-    expect(youtubeStore.getQueue().items).toHaveLength(2);
-    expect(getTicks()).toBe(1);
+      random.mockReturnValue(0);
+      await request(app).post(route).send({}).expect(200, { queued: 3 });
+      expect(youtubeStore.getQueue().items.map((item) => item.videoId)).toEqual([...order.slice(1), order[0]]);
+      expect(getTicks()).toBe(2);
+    } finally {
+      random.mockRestore();
+    }
   });
 
   it("keeps saved playlists trusted-only", async () => {

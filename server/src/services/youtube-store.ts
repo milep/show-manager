@@ -306,7 +306,7 @@ export class YoutubeStore {
 
   shuffleRest(): YoutubeQueueState {
     const pending = this.db.prepare("select id from youtube_party_queue_items where status = 'pending' order by position asc").all() as Array<{ id: string }>;
-    const shuffled = [...pending].sort(() => Math.random() - 0.5);
+    const shuffled = shuffle(pending);
     const update = this.db.prepare("update youtube_party_queue_items set position = ? where id = ?");
     const basePosition = this.currentQueuePosition() ?? 0;
     const now = nowIso();
@@ -523,7 +523,7 @@ export class YoutubeStore {
       from youtube_confirmed_videos
       where id in (select min(id) from youtube_confirmed_videos group by video_id)
     `).all() as ConfirmedVideoRow[];
-    const shuffled = [...rows].sort(() => Math.random() - 0.5);
+    const shuffled = shuffle(rows);
     const now = nowIso();
     const insert = this.db.prepare(`
       insert into youtube_party_queue_items (id, media_item_id, position, status, added_at, started_at, completed_at)
