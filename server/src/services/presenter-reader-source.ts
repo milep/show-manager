@@ -63,9 +63,11 @@ class Keys:
         if code == 109:
             return 'next'
         if code == 15:
-            if 56 in self.down:
+            modifiers = self.down.intersection({42, 54, 56, 100, 29, 97, 125, 126})
+            # Keep the existing Alt mapping; accept the captured Meta-only chord.
+            if 56 in modifiers or modifiers == {125}:
                 return 'pause-tv-off'
-            if not self.down.intersection({42, 54, 56, 100, 29, 97, 125, 126}):
+            if not modifiers:
                 return 'start-pippalot'
         return None
 

@@ -392,7 +392,7 @@ The backend owns a persistent SSH input reader on the Pi.
 It uses `SHOW_MANAGER_RASP_SSH_TARGET` and the existing SSH identity.
 It does not expose another HTTP endpoint or bypass QR-session auth.
 
-Five-button mapping (single presses verified live on the TCL TV on 2026-10-01):
+Five-button mapping:
 
 | Physical button | Captured Linux keydown | Queue action |
 | --- | --- | --- |
@@ -400,9 +400,9 @@ Five-button mapping (single presses verified live on the TCL TV on 2026-10-01):
 | Stop | B `48` | Explicit pause. Keep the current track. |
 | Right | PageDown `109` | Existing skip: resume intent, mark current skipped, check the queue. |
 | Chain | Plain Tab `15`, no modifiers | Check power, wake if asleep or screensaver-dreaming, wait for native YouTube readiness, shuffle/replace/start cached Pippalot. |
-| Windows | Left Alt `56` then Tab `15` | Pause and persist automation pause, then explicit TV sleep and verify asleep. Keep queue/current. |
+| Windows (Shutdown) | Tab `15` with Left Alt `56`, or with Left Meta `125` as the only modifier | Pause playback when needed, save automation pause, then put the TV to sleep if it is not already asleep. Keep the queue and current track. |
 
-Alt+Tab never dispatches Chain. Captured Alt release about 1.45 seconds after Tab-up does not dispatch anything.
+Neither Shutdown chord dispatches Chain. Releasing a key does not dispatch an action.
 
 Only the receiver named `Smart 2.4G Receiver`, USB vendor `3151`, product `3021`, serial `b120300001` is read.
 Both keyboard and consumer interfaces are discovered through sysfs.

@@ -75,11 +75,26 @@ class ReaderTests(unittest.TestCase):
         self.assertIsNone(press(56, 0))
         self.assertEqual(press(15), 'start-pippalot')
         press(15, 0)
-        for modifier in (42, 54, 100, 29, 97, 125, 126):
+        for modifier in (42, 54, 100, 29, 97, 126):
             press(modifier)
             self.assertIsNone(press(15))  # Modified Tab must not become Chain.
             press(15, 0)
             press(modifier, 0)
+
+    def test_captured_left_meta_tab_dispatches_off_once(self):
+        keys = Keys()
+        captured = [(125, 1), (15, 1), (15, 0), (125, 0)]
+        actions = [keys.action(self.event(code, value), time.time()) for code, value in captured]
+        self.assertEqual(actions, [None, 'pause-tv-off', None, None])
+        self.assertEqual(keys.action(self.event(15), time.time()), 'start-pippalot')
+
+    def test_left_meta_with_shift_does_not_dispatch(self):
+        for modifiers in ((125, 42), (42, 125)):
+            with self.subTest(modifiers=modifiers):
+                keys = Keys()
+                for code in modifiers:
+                    self.assertIsNone(keys.action(self.event(code), time.time()))
+                self.assertIsNone(keys.action(self.event(15), time.time()))
 
     def test_stable_usb_identity_and_multiple_interfaces(self):
         with tempfile.TemporaryDirectory(prefix='hasacool-fixture-') as root:
