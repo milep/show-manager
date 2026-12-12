@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { open, readFile, rename, rm } from "node:fs/promises";
 import {
   defaultDraftShow,
   draftShowSchema,
@@ -26,7 +26,24 @@ async function readJson<T>(filePath: string, fallback: T, parse: (value: unknown
 }
 
 async function writePrettyJson(filePath: string, value: unknown): Promise<void> {
-  await writeFile(filePath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  const json = `${JSON.stringify(value, null, 2)}\n`;
+  const tempPath = `${filePath}.${randomUUID()}.tmp`;
+  const file = await open(tempPath, "wx");
+  try {
+    try {
+      await file.writeFile(json, "utf8");
+    } finally {
+      await file.close();
+    }
+    await rename(tempPath, filePath);
+  } catch (error) {
+    try {
+      await rm(tempPath, { force: true });
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], "Cannot save JSON or remove its temporary file.");
+    }
+    throw error;
+  }
 }
 
 export function hashDraftShow(draft: DraftShow): string {
@@ -34,6 +51,8 @@ export function hashDraftShow(draft: DraftShow): string {
 }
 
 export class ShowStateStore {
+  private libraryWrites: Promise<void> = Promise.resolve();
+
   constructor(private readonly paths: DataRootPaths) {}
 
   async getDraftShow(): Promise<DraftShow> {
@@ -50,17 +69,29 @@ export class ShowStateStore {
     return readJson(this.paths.libraryFile, emptyLibrary, (value) => libraryStateSchema.parse(value));
   }
 
-  async saveLibrary(library: LibraryState): Promise<LibraryState> {
+  saveLibrary(library: LibraryState): Promise<LibraryState> {
+    return this.queueLibraryWrite(() => this.writeLibrary(library));
+  }
+
+  addLibraryItem(item: LibraryState["items"][number]): Promise<LibraryState> {
+    return this.queueLibraryWrite(async () => {
+      const library = await this.getLibrary();
+      return this.writeLibrary({ items: [item, ...library.items.filter((candidate) => candidate.id !== item.id)] });
+    });
+  }
+
+  private queueLibraryWrite(write: () => Promise<LibraryState>): Promise<LibraryState> {
+    const pending = this.libraryWrites.then(write);
+    // Reject the failed write without blocking the next write.
+    this.libraryWrites = pending.then(() => undefined, () => undefined);
+    return pending;
+  }
+
+  private async writeLibrary(library: LibraryState): Promise<LibraryState> {
     const parsed = libraryStateSchema.parse(library);
     parsed.items.sort((left, right) => right.uploadedAt.localeCompare(left.uploadedAt));
     await writePrettyJson(this.paths.libraryFile, parsed);
     return parsed;
-  }
-
-  async addLibraryItem(item: LibraryState["items"][number]): Promise<LibraryState> {
-    const library = await this.getLibrary();
-    const nextLibrary = { items: [item, ...library.items.filter((candidate) => candidate.id !== item.id)] };
-    return this.saveLibrary(nextLibrary);
   }
 
   async getLastApplied(): Promise<LastApplied | null> {

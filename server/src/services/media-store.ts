@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { MediaAsset } from "../../../shared/show-schema.js";
 import type { DataRootPaths } from "./data-root.js";
@@ -40,27 +40,37 @@ export class MediaStore {
     const mediaDir = path.join(this.paths.uploadsDir, mediaId);
     const sourcePath = path.join(mediaDir, `source${extension}`);
     const thumbnailPath = path.join(mediaDir, "thumb.jpg");
-    await mkdir(mediaDir, { recursive: true });
-    await writeFile(sourcePath, file.buffer);
-    await this.thumbnails.createThumbnail(sourcePath, thumbnailPath);
-    const metadata = await this.thumbnails.probe(sourcePath);
+    await mkdir(mediaDir);
+    try {
+      await writeFile(sourcePath, file.buffer);
+      await this.thumbnails.createThumbnail(sourcePath, thumbnailPath);
+      const metadata = await this.thumbnails.probe(sourcePath);
 
-    const item: MediaAsset = {
-      id: mediaId,
-      kind,
-      originalFilename: file.originalname,
-      extension,
-      mimeType: file.mimetype || "application/octet-stream",
-      uploadedAt: new Date().toISOString(),
-      sourcePath,
-      thumbnailPath,
-      thumbnailUrl: `/media/${mediaId}/thumb.jpg`,
-      durationSeconds: metadata.durationSeconds,
-      width: metadata.width,
-      height: metadata.height,
-    };
+      const item: MediaAsset = {
+        id: mediaId,
+        kind,
+        originalFilename: file.originalname,
+        extension,
+        mimeType: file.mimetype || "application/octet-stream",
+        uploadedAt: new Date().toISOString(),
+        sourcePath,
+        thumbnailPath,
+        thumbnailUrl: `/media/${mediaId}/thumb.jpg`,
+        durationSeconds: metadata.durationSeconds,
+        width: metadata.width,
+        height: metadata.height,
+      };
 
-    await this.store.addLibraryItem(item);
-    return item;
+      // This write publishes the files. Do no fallible work after it.
+      await this.store.addLibraryItem(item);
+      return item;
+    } catch (error) {
+      try {
+        await rm(mediaDir, { recursive: true, force: true });
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], "Cannot save the upload or remove its unpublished files.");
+      }
+      throw error;
+    }
   }
 }
