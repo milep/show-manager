@@ -1,6 +1,6 @@
-import type { AccessMode, ApiStatus, DraftShow, LibraryState, PippalotAddResponse, QrDisplayStatus, YoutubeQueueSnapshot, YoutubeSearchResponse, YoutubeSearchResult, YoutubeSearchSuggestionsResponse } from "../../../shared/show-schema";
+import type { AccessMode, ApiStatus, ApplyResponse, DraftShow, LibraryState, PippalotAddResponse, QrDisplayStatus, YoutubeQueueSnapshot, YoutubeSearchResponse, YoutubeSearchResult, YoutubeSearchSuggestionsResponse } from "../../../shared/show-schema";
 
-import { displayControlRequestSchema, displaysStatusSchema, photoframeImageUpdateSchema, photoframeTimeSchema, pippalotItemsResponseSchema, type DisplayAction } from "../../../shared/show-schema";
+import { apiStatusSchema, applyResponseSchema, displayControlRequestSchema, displaysStatusSchema, photoframeImageUpdateSchema, photoframeTimeSchema, pippalotItemsResponseSchema, type DisplayAction } from "../../../shared/show-schema";
 
 export async function fetchPhotoframeTime(signal: AbortSignal) {
   return photoframeTimeSchema.parse(await expectJson<unknown>("/api/photoframe/time", {
@@ -50,8 +50,8 @@ async function expectJson<T>(input: RequestInfo, init?: RequestInit): Promise<T>
   }
 }
 
-export function fetchStatus() {
-  return expectJson<ApiStatus>("/api/status");
+async function fetchStatus() {
+  return apiStatusSchema.parse(await expectJson<unknown>("/api/status", { cache: "no-store" }));
 }
 
 export function fetchAccessMode() {
@@ -104,10 +104,78 @@ export function uploadFile(file: File) {
   });
 }
 
-export function applyShow() {
-  return expectJson<ApiStatus>("/api/show/apply", {
-    method: "POST",
-  });
+export type ApplyShowResult = ApplyResponse | { outcome: { kind: "response-unverified" } };
+
+export async function applyShow(): Promise<ApplyShowResult> {
+  try {
+    const response = await fetch("/api/show/apply", { method: "POST" });
+    const body: unknown = await response.json();
+    const parsed = applyResponseSchema.safeParse(body);
+    if (parsed.success) {
+      const { kind } = parsed.data.outcome;
+      const expectedStatus = kind === "applied" ? 200 : kind === "busy" ? 409 : 500;
+      if (response.status === expectedStatus) return parsed.data;
+    }
+  } catch {
+    // The server can finish the apply even if the browser loses the response.
+  }
+  return { outcome: { kind: "response-unverified" } };
+}
+
+export type ShowStatus = {
+  local: Omit<ApiStatus, "remoteStatus"> | null;
+  remote: ApiStatus["remoteStatus"] | null;
+};
+
+export function splitShowStatus({ remoteStatus, ...local }: ApiStatus): ShowStatus {
+  return { local, remote: remoteStatus };
+}
+
+export function createShowStatusUpdates(initial: ShowStatus, publish: (status: ShowStatus) => void, setReadFailed: (failed: boolean) => void) {
+  let current = initial;
+  let issued = 0;
+  let localFence = 0;
+
+  function acceptLocal(read: number) {
+    if (read <= localFence) return false;
+    localFence = read;
+    return true;
+  }
+
+  function update(next: ShowStatus, acceptLocalStatus: boolean) {
+    const { remote } = next;
+    const previous = current.remote;
+    // Use Pi sample times, not SSH completion times, to order overlapping observations.
+    // Legacy status and transport errors have no Pi sample. They follow the local fence.
+    const timeDifference = remote?.sampledAt && previous?.sampledAt
+      ? Date.parse(remote.sampledAt) - Date.parse(previous.sampledAt) : 0;
+    const useRemote = remote && (!previous || timeDifference > 0 || (timeDifference === 0 && acceptLocalStatus));
+    if (!acceptLocalStatus && !useRemote) return;
+    current = { local: acceptLocalStatus ? next.local : current.local, remote: useRemote ? remote : previous };
+    publish(current);
+    if (acceptLocalStatus) setReadFailed(false);
+  }
+
+  return {
+    async read() {
+      const read = ++issued;
+      let status: ApiStatus;
+      try {
+        status = await fetchStatus();
+      } catch (error) {
+        if (acceptLocal(read)) setReadFailed(true);
+        throw error;
+      }
+      update(splitShowStatus(status), acceptLocal(read));
+    },
+    completeApply(result: ApplyShowResult) {
+      // Keep older reads from replacing the local apply record or busy flag.
+      localFence = ++issued;
+      update("remoteStatus" in result
+        ? { local: result.status, remote: result.remoteStatus }
+        : { local: null, remote: null }, true);
+    },
+  };
 }
 
 export function toggleTvPower() {

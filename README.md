@@ -152,6 +152,19 @@ Apply updates `/home/pi/show-player/active`.
 
 Apply restarts `mpv` through `run-show.sh`.
 
+Build, staging, or transfer failure stops Apply before activation. A failed player
+stop prevents the switch to the new release. If the activation reply is lost or
+invalid, Show Manager checks Pi status once. It records the apply only if the
+Pi verifies that the live player process has the new release playlist in its
+arguments. The active link alone does not verify playback. Show Manager does
+not retry or roll back activation.
+
+If the outcome is unverified, or the browser does not receive a result, use
+**Check Pi status** before you try again. A later check shows the active link and
+player status. It identifies the running release only if it can verify it. This
+check does not update the apply record or make a retry safe. A local record or
+history failure can occur after the new release starts.
+
 Library deletion stays out of scope for now.
 
 ## YouTube TV party playlist

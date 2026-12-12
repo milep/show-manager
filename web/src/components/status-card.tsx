@@ -1,11 +1,17 @@
-import type { ApiStatus, QrDisplayStatus } from "../../../shared/show-schema";
+import type { QrDisplayStatus } from "../../../shared/show-schema";
+import type { ApplyShowResult, ShowStatus } from "@/lib/api";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
 interface StatusCardProps {
-  status: ApiStatus | null;
+  status: ShowStatus;
+  statusBusy: boolean;
+  statusReadFailed: boolean;
+  onCheckPiStatus: () => void;
+  applyBusy: boolean;
+  applyOutcome: ApplyShowResult["outcome"] | null;
   saveState: "idle" | "saving" | "error";
   saveError: string | null;
   qrDisplay: QrDisplayStatus | null;
@@ -15,8 +21,30 @@ interface StatusCardProps {
   onToggleQrDisplay: () => void;
 }
 
-export function StatusCard({ status, saveState, saveError, qrDisplay, qrBusy, qrError, onApply, onToggleQrDisplay }: StatusCardProps) {
-  const remoteState = status?.remoteStatus.state ?? "unknown";
+function describeApply(outcome: ApplyShowResult["outcome"]): string {
+  switch (outcome.kind) {
+    case "applied":
+      return `The Pi was running release ${outcome.releaseId} when verified. The apply record is saved.`;
+    case "failed-before-activation":
+      return `Apply failed during ${outcome.step}. The activation step did not run.`;
+    case "unverified":
+      return `Could not verify that release ${outcome.releaseId} started. Check Pi status before you try again. A check shows only the current state.`;
+    case "response-unverified":
+      return "No valid apply result reached the browser. The Pi may have changed. Check Pi status before you try again.";
+    case "local-record-failed":
+      return `The Pi was running release ${outcome.releaseId} when verified. Could not ${outcome.step === "record" ? "save the local apply record" : "write the apply history"}. Do not apply again just to fix this.`;
+    case "busy":
+      return "Another apply was in progress. Check Pi status before you try again.";
+  }
+}
+
+export function StatusCard({
+  status, statusBusy, statusReadFailed, onCheckPiStatus, applyBusy, applyOutcome, onApply,
+  saveState, saveError, qrDisplay, qrBusy, qrError, onToggleQrDisplay,
+}: StatusCardProps) {
+  const { local, remote } = status;
+  const remoteState = remote?.state ?? "unknown";
+  const applying = applyBusy || local?.applyInProgress;
 
   return (
     <Card>
@@ -30,8 +58,11 @@ export function StatusCard({ status, saveState, saveError, qrDisplay, qrBusy, qr
             <Button className="w-full sm:w-auto" variant={qrDisplay?.active ? "secondary" : "outline"} onClick={onToggleQrDisplay} disabled={qrBusy}>
               {qrBusy ? "Updating QR" : qrDisplay?.active ? "Hide login QR" : "Show login QR"}
             </Button>
-            <Button className="w-full sm:w-auto" onClick={onApply} disabled={!status || status.applyInProgress}>
-              {status?.applyInProgress ? "Applying" : "Apply to raspberrypi"}
+            <Button className="w-full sm:w-auto" variant="outline" onClick={onCheckPiStatus} disabled={applyBusy || statusBusy}>
+              {statusBusy ? "Checking Pi" : "Check Pi status"}
+            </Button>
+            <Button className="w-full sm:w-auto" onClick={onApply} disabled={!local || applying || statusBusy}>
+              {applying ? "Applying" : "Apply to raspberrypi"}
             </Button>
           </div>
         </CardAction>
@@ -41,19 +72,36 @@ export function StatusCard({ status, saveState, saveError, qrDisplay, qrBusy, qr
           <Badge variant={saveState === "error" ? "destructive" : saveState === "saving" ? "secondary" : "default"}>
             {saveState === "saving" ? "Saving" : saveState === "error" ? "Save failed" : "Saved"}
           </Badge>
-          <Badge variant={status?.isDirty ? "secondary" : "outline"}>{status?.isDirty ? "Unapplied" : "Applied"}</Badge>
-          <Badge variant={remoteState === "running" ? "default" : remoteState === "error" ? "destructive" : "outline"}>
-            Remote {remoteState}
+          <Badge variant={local?.isDirty ? "secondary" : "outline"}>
+            {local ? `${statusReadFailed ? "Last known: " : ""}${local.isDirty ? "Unapplied" : "Applied"}` : "Local status unavailable"}
           </Badge>
-          {status?.applyInProgress ? <Badge variant="secondary">Apply running</Badge> : null}
+          <Badge variant={remoteState === "running" ? "default" : remoteState === "error" ? "destructive" : "outline"}>
+            {remote && statusReadFailed ? "Last observed: " : ""}Remote {remoteState}
+          </Badge>
+          {applying ? <Badge variant="secondary">Apply running</Badge> : null}
           {qrDisplay?.active ? <Badge variant="secondary">QR login shown</Badge> : null}
         </div>
         <div className="grid gap-2 text-sm text-muted-foreground sm:grid-cols-2">
-          <div>Draft hash: {status?.draftHash ?? "-"}</div>
-          <div>Last applied hash: {status?.lastApplied?.draftHash ?? "-"}</div>
-          <div>Last apply: {status?.lastApplied?.appliedAt ?? "-"}</div>
-          <div>Release: {status?.remoteStatus.activeReleaseId ?? "-"}</div>
+          <div>Draft hash: {local?.draftHash ?? "-"}</div>
+          <div>Last applied hash: {local?.lastApplied?.draftHash ?? "-"}</div>
+          <div>Last verified apply: {local?.lastApplied?.appliedAt ?? "-"}</div>
+          <div>Pi active link: {remote?.activeReleaseId ?? "-"}</div>
+          <div>Verified running release: {remote?.verifiedReleaseId ?? "-"}</div>
+          <div>Pi checked: {remote?.sampledAt ?? remote?.checkedAt ?? "-"}</div>
+          <div>Pi PID: {remote?.pid ?? "-"}</div>
         </div>
+        {applyOutcome ? (
+          <Alert variant={applyOutcome.kind === "applied" ? "default" : "destructive"}>
+            <AlertTitle>Apply result</AlertTitle>
+            <AlertDescription>{describeApply(applyOutcome)}</AlertDescription>
+          </Alert>
+        ) : null}
+        {statusReadFailed ? (
+          <Alert variant="destructive">
+            <AlertTitle>Status check failed</AlertTitle>
+            <AlertDescription>Could not refresh Pi status. Any values shown are from the previous check.</AlertDescription>
+          </Alert>
+        ) : null}
         {qrDisplay?.active && qrDisplay.publicUrl ? (
           <Alert>
             <AlertTitle>Guest login QR is visible</AlertTitle>
@@ -72,10 +120,10 @@ export function StatusCard({ status, saveState, saveError, qrDisplay, qrBusy, qr
             <AlertDescription>{saveError}</AlertDescription>
           </Alert>
         ) : null}
-        {status?.lastApplied?.stderr ? (
-          <Alert variant="destructive">
-            <AlertTitle>Last apply error</AlertTitle>
-            <AlertDescription>{status.lastApplied.stderr}</AlertDescription>
+        {local?.lastApplied?.stderr ? (
+          <Alert>
+            <AlertTitle>Last verified apply diagnostics</AlertTitle>
+            <AlertDescription>{local.lastApplied.stderr}</AlertDescription>
           </Alert>
         ) : null}
         <div className="text-xs text-muted-foreground lg:hidden">Use the section switcher below for controls, playlist, or library.</div>

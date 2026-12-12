@@ -42,6 +42,8 @@ export const draftShowSchema = z.object({
 export const remoteStatusSchema = z.object({
   state: z.enum(["unknown", "running", "stopped", "error"]),
   activeReleaseId: z.string().nullable(),
+  verifiedReleaseId: z.string().optional(),
+  sampledAt: z.string().datetime().optional(),
   pid: z.number().int().positive().nullable(),
   logPath: z.string().nullable(),
   checkedAt: z.string().datetime(),
@@ -243,6 +245,22 @@ export const apiStatusSchema = z.object({
   applyInProgress: z.boolean(),
 });
 
+const applyOutcomeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("applied"), releaseId: z.string().min(1) }),
+  z.object({ kind: z.literal("failed-before-activation"), step: z.enum(["build", "staging", "transfer"]) }),
+  z.object({ kind: z.literal("unverified"), releaseId: z.string().min(1) }),
+  z.object({ kind: z.literal("local-record-failed"), releaseId: z.string().min(1), step: z.enum(["record", "history"]) }),
+]);
+
+export const applyResponseSchema = z.union([
+  z.object({
+    outcome: applyOutcomeSchema,
+    status: apiStatusSchema.omit({ remoteStatus: true }).nullable(),
+    remoteStatus: remoteStatusSchema,
+  }),
+  z.object({ outcome: z.object({ kind: z.literal("busy") }) }),
+]);
+
 export type MediaAsset = z.infer<typeof mediaAssetSchema>;
 export type LibraryState = z.infer<typeof libraryStateSchema>;
 export type ShowSettings = z.infer<typeof showSettingsSchema>;
@@ -269,6 +287,8 @@ export type YoutubePlaybackStatus = z.infer<typeof youtubePlaybackStatusSchema>;
 export type YoutubeSchedulerStatus = z.infer<typeof youtubeSchedulerStatusSchema>;
 export type YoutubeQueueSnapshot = z.infer<typeof youtubeQueueSnapshotSchema>;
 export type ApiStatus = z.infer<typeof apiStatusSchema>;
+export type ApplyOutcome = z.infer<typeof applyOutcomeSchema>;
+export type ApplyResponse = z.infer<typeof applyResponseSchema>;
 
 export const defaultDraftShow: DraftShow = {
   playlist: [],

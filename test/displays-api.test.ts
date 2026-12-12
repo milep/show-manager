@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { controlDisplays, fetchDisplaysStatus, fetchShowManagerSnapshot } from "../web/src/lib/api";
+import { makeDraft, makeRemoteStatus } from "./test-helpers";
 
 const unknown = {
   version: 1, desired: "unknown", frameSchedule: "unknown", daytime: null,
@@ -33,7 +34,8 @@ describe("display browser API", () => {
   });
 
   it("does not make the existing startup snapshot depend on the Pi display helper", async () => {
-    const fetch = vi.fn().mockImplementation(async () => new Response("{}"));
+    const status = { draft: makeDraft(), draftHash: "draft", isDirty: true, lastApplied: null, remoteStatus: makeRemoteStatus(), applyInProgress: false };
+    const fetch = vi.fn(async (url: string) => Response.json(url === "/api/status" ? status : {}));
     vi.stubGlobal("fetch", fetch);
     await fetchShowManagerSnapshot();
     expect(fetch.mock.calls.map(call => call[0])).toEqual([

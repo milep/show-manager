@@ -11,7 +11,7 @@ import { UploadPanel } from "@/components/upload-panel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { applyShow, clearYoutubeQueue, fetchShowManagerSnapshot, fetchStatus, saveShow, setQrDisplay, startPippalot, startYoutubeRadio, toggleTvPower, type ShowManagerSnapshot, uploadFile } from "@/lib/api";
+import { applyShow, clearYoutubeQueue, createShowStatusUpdates, fetchLibrary, fetchQrDisplay, fetchShow, saveShow, setQrDisplay, splitShowStatus, startPippalot, startYoutubeRadio, toggleTvPower, type ApplyShowResult, type ShowManagerSnapshot, uploadFile } from "@/lib/api";
 import { createPlaylistItemId } from "@/lib/playlist-item-id";
 
 type MobileSection = "controls" | "playlist" | "library";
@@ -23,7 +23,12 @@ type ShowManagerAppProps = {
 export function ShowManagerApp({ initialSnapshot }: ShowManagerAppProps) {
   const [library, setLibrary] = useState(initialSnapshot.library);
   const [draft, setDraft] = useState<DraftShow>(initialSnapshot.show.draft);
-  const [status, setStatus] = useState(initialSnapshot.status);
+  const [status, setStatus] = useState(() => splitShowStatus(initialSnapshot.status));
+  const [applyBusy, setApplyBusy] = useState(false);
+  const [applyOutcome, setApplyOutcome] = useState<ApplyShowResult["outcome"] | null>(null);
+  const [statusBusy, setStatusBusy] = useState(false);
+  const [statusReadFailed, setStatusReadFailed] = useState(false);
+  const [statusUpdates] = useState(() => createShowStatusUpdates(status, setStatus, setStatusReadFailed));
   const [qrDisplay, updateQrDisplay] = useState(initialSnapshot.qrDisplay);
   const [qrBusy, setQrBusy] = useState(false);
   const [qrError, setQrError] = useState<string | null>(null);
@@ -45,15 +50,13 @@ export function ShowManagerApp({ initialSnapshot }: ShowManagerAppProps) {
     };
   }, []);
 
-  function applySnapshot(snapshot: ShowManagerSnapshot) {
-    setLibrary(snapshot.library);
-    setDraft(snapshot.show.draft);
-    setStatus(snapshot.status);
-    updateQrDisplay(snapshot.qrDisplay);
-  }
-
   async function refreshAll() {
-    applySnapshot(await fetchShowManagerSnapshot());
+    const [nextLibrary, nextShow, nextQrDisplay] = await Promise.all([
+      fetchLibrary(), fetchShow(), fetchQrDisplay(), statusUpdates.read(),
+    ]);
+    setLibrary(nextLibrary);
+    setDraft(nextShow.draft);
+    updateQrDisplay(nextQrDisplay);
   }
 
   function queueSave(nextDraft: DraftShow) {
@@ -71,9 +74,8 @@ export function ShowManagerApp({ initialSnapshot }: ShowManagerAppProps) {
   async function persistDraft(nextDraft: DraftShow) {
     try {
       const saved = await saveShow(nextDraft);
-      const nextStatus = await fetchStatus();
+      await statusUpdates.read();
       setDraft(saved.draft);
-      setStatus(nextStatus);
       setSaveState("idle");
     } catch (error) {
       setSaveState("error");
@@ -118,8 +120,26 @@ export function ShowManagerApp({ initialSnapshot }: ShowManagerAppProps) {
   }
 
   async function handleApply() {
-    const nextStatus = await applyShow();
-    setStatus(nextStatus);
+    setApplyBusy(true);
+    setApplyOutcome(null);
+    try {
+      const result = await applyShow();
+      setApplyOutcome(result.outcome);
+      statusUpdates.completeApply(result);
+    } finally {
+      setApplyBusy(false);
+    }
+  }
+
+  async function handleCheckPiStatus() {
+    setStatusBusy(true);
+    try {
+      await statusUpdates.read();
+    } catch {
+      // The shared status reader reports current read failures.
+    } finally {
+      setStatusBusy(false);
+    }
   }
 
   async function handleToggleQrDisplay() {
@@ -128,8 +148,7 @@ export function ShowManagerApp({ initialSnapshot }: ShowManagerAppProps) {
     try {
       const nextQrDisplay = await setQrDisplay(!qrDisplay.active);
       updateQrDisplay(nextQrDisplay);
-      const nextStatus = await fetchStatus();
-      setStatus(nextStatus);
+      await statusUpdates.read();
     } catch (error) {
       setQrError(error instanceof Error ? error.message : "QR update failed.");
     } finally {
@@ -237,7 +256,12 @@ export function ShowManagerApp({ initialSnapshot }: ShowManagerAppProps) {
 
       {partyMessage ? <Card><CardContent className="p-3 text-sm text-muted-foreground">{partyMessage}</CardContent></Card> : null}
 
-      <StatusCard status={status} saveState={saveState} saveError={saveError} qrDisplay={qrDisplay} qrBusy={qrBusy} qrError={qrError} onApply={handleApply} onToggleQrDisplay={handleToggleQrDisplay} />
+      <StatusCard
+        status={status} statusBusy={statusBusy} statusReadFailed={statusReadFailed} onCheckPiStatus={handleCheckPiStatus}
+        applyBusy={applyBusy} applyOutcome={applyOutcome} onApply={handleApply}
+        saveState={saveState} saveError={saveError}
+        qrDisplay={qrDisplay} qrBusy={qrBusy} qrError={qrError} onToggleQrDisplay={handleToggleQrDisplay}
+      />
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {stats.map((stat) => (

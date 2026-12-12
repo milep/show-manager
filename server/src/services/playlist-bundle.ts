@@ -36,6 +36,7 @@ export class PlaylistBundleService {
     const runScriptPath = path.join(applyDir, "run-show.sh");
     const launchScriptPath = path.join(applyDir, "launch-player.sh");
     const draftHash = hashDraftShow(draft);
+    const playlistArg = shellEscape(`--playlist=${RASP_ACTIVE_ROOT}/releases/${applyId}/playlist.txt`);
 
     await mkdir(mediaDir, { recursive: true });
 
@@ -58,17 +59,15 @@ export class PlaylistBundleService {
 
     const launchScript = `#!/usr/bin/env bash
 set -euo pipefail
-ROOT_DIR=$(cd "$(dirname "$0")" && pwd)
 PLAYER_ROOT=${shellEscape(RASP_ACTIVE_ROOT)}
 PID_FILE="$PLAYER_ROOT/player.pid"
 LOG_FILE="$PLAYER_ROOT/player.log"
-PLAYLIST_FILE="$ROOT_DIR/playlist.txt"
 IMAGE_DURATION=${shellEscape(String(draft.settings.imageDurationSeconds))}
 mkdir -p "$PLAYER_ROOT"
 rm -f "$LOG_FILE" "$PID_FILE"
 touch "$LOG_FILE"
 # Present still images immediately instead of queuing them until the next entry.
-exec openvt -f -s -w -c 1 -- mpv --fs --no-terminal --really-quiet --audio=no --vo=gpu --gpu-context=drm --swapchain-depth=1 --loop-playlist=inf --image-display-duration="$IMAGE_DURATION" --playlist="$PLAYLIST_FILE" >> "$LOG_FILE" 2>&1
+exec openvt -f -s -w -c 1 -- mpv --fs --no-terminal --really-quiet --audio=no --vo=gpu --gpu-context=drm --swapchain-depth=1 --loop-playlist=inf --image-display-duration="$IMAGE_DURATION" ${playlistArg} >> "$LOG_FILE" 2>&1
 `;
 
     const script = `#!/usr/bin/env bash
@@ -78,13 +77,20 @@ LOG_FILE="$PLAYER_ROOT/player.log"
 ACTIVE_RELEASE=${shellEscape(applyId)}
 PLAYER_SERVICE=show-player.service
 status() {
-  local state pid
+  local state pid sampled proof=""
+  sampled=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)
   state=$(systemctl is-active "$PLAYER_SERVICE" 2>/dev/null || true)
   pid=$(systemctl show "$PLAYER_SERVICE" --property MainPID --value 2>/dev/null || true)
   case "$state" in
-    active) echo "state=running release=$ACTIVE_RELEASE pid=$pid log=$LOG_FILE" ;;
-    failed) echo "state=error release=$ACTIVE_RELEASE pid= log=$LOG_FILE" ;;
-    *) echo "state=stopped release=$ACTIVE_RELEASE pid= log=$LOG_FILE" ;;
+    active)
+      # The active link does not identify a process that was already running.
+      if [[ "$pid" =~ ^[1-9][0-9]*$ ]] && grep -zFxq -- ${playlistArg} "/proc/$pid/cmdline" 2>/dev/null; then
+        proof=" verified=$ACTIVE_RELEASE"
+      fi
+      echo "state=running release=$ACTIVE_RELEASE pid=$pid log=$LOG_FILE$proof sampled=$sampled"
+      ;;
+    failed) echo "state=error release=$ACTIVE_RELEASE pid= log=$LOG_FILE sampled=$sampled" ;;
+    *) echo "state=stopped release=$ACTIVE_RELEASE pid= log=$LOG_FILE sampled=$sampled" ;;
   esac
 }
 stop() {
