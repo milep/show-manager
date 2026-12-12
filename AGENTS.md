@@ -225,9 +225,8 @@
 - Prefer Supertest request/controller coverage for API guards, validation and observable
   state changes; use service/unit tests for core logic.
 - Test shared schema changes with route or service coverage.
-- Inspect selected test setup for build side effects. `test/youtube-titles.test.ts`
-  compiles into root `dist/`; run it/full suites in an isolated source checkout, not
-  over the served household runtime. Worktrees still do not isolate ports/data/devices.
+- Inspect test setup for build side effects. Run checks without changing the served
+  household runtime. Worktrees do not isolate ports, data, or devices.
 - Each check owns cleanup: use teardown or `finally` to close databases, timers,
   child processes, connections, and browser contexts before removing temporary data.
   Inspect cleanup after interruptions and report failures.

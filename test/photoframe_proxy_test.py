@@ -14,6 +14,12 @@ spec = importlib.util.spec_from_file_location("gateway", Path(__file__).parents[
 gateway = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gateway)
 
+FRAME_RESPONSES = {
+    "/photoframe/": ("text/html", b"<!doctype html><title>Frame</title>"),
+    "/api/photoframe/time": ("application/json", b'{"time":"12:00:00"}'),
+    "/assets/photoframe-current-" + "a" * 64 + ".png": ("image/png", b"fixture revision bytes"),
+}
+
 
 class TestServer(ThreadingHTTPServer):
     daemon_threads = False
@@ -38,8 +44,11 @@ class ProxyTest(unittest.TestCase):
                             time.sleep(0.02)
                         return
                     status = 302 if self.path.endswith("redirect.png") else 404 if self.path.endswith("missing.png") else 200
+                    content_type, body = FRAME_RESPONSES.get(self.path, ("image/png", b"fixture"))
+                    if self.path.endswith("fallback.js"):
+                        content_type = "text/html"
                     self.send_response(status)
-                    self.send_header("Content-Type", "text/html" if self.path.endswith("fallback.js") else "image/png")
+                    self.send_header("Content-Type", content_type)
                     self.send_header("Location", "/assets/destination.png")
                     if self.path.endswith("truncated.png"):
                         self.send_header("Content-Length", "100")
@@ -55,7 +64,7 @@ class ProxyTest(unittest.TestCase):
                             self.wfile.flush()
                             time.sleep(0.02)
                     else:
-                        self.wfile.write(b"fixture")
+                        self.wfile.write(body)
                 except (BrokenPipeError, ConnectionResetError):
                     pass
 
@@ -91,18 +100,23 @@ class ProxyTest(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_positive_and_boundary_paths(self):
-        self.assertEqual(self.request("/assets/a.png", headers={"Authorization": "synthetic", "Cookie": "synthetic", "X-Show-Manager-Access": "synthetic"}), (200, b"fixture"))
-        self.assertEqual(len(self.visits), 1)
-        self.assertFalse(any(name in self.visits[0][1] for name in ("Authorization", "Cookie", "X-Show-Manager-Access")))
+    def test_serves_frame_journey_but_denies_management_routes_and_headers(self):
+        private = {"Authorization": "synthetic", "Cookie": "synthetic", "X-Show-Manager-Access": "synthetic"}
+        for path, (_, body) in FRAME_RESPONSES.items():
+            with self.subTest(path=path):
+                self.assertEqual(self.request(path, headers=private), (200, body))
         for path in ("/", "/api/status", "/assets/../api/status", "http://foreign.invalid/photoframe/"):
             self.assertEqual(self.request(path)[0], 404)
         self.assertEqual(self.request("/api/tv/power-toggle", "POST")[0], 405)
-        self.assertEqual(len(self.visits), 1)
+        self.assertEqual([path for path, _ in self.visits], list(FRAME_RESPONSES))
+        for _, headers in self.visits:
+            self.assertFalse({name.lower() for name in private} & {name.lower() for name in headers})
         self.assertEqual(self.request("/assets/fallback.js")[0], 404)
 
     def test_truncated_declared_body_is_rejected(self):
-        self.assertEqual(self.request("/assets/truncated.png"), (502, b"Upstream unavailable\n"))
+        status, body = self.request("/assets/truncated.png")
+        self.assertEqual(status, 502)
+        self.assertNotIn(b"fixture", body)
 
     def test_exact_body_limit_and_head(self):
         with patch.object(gateway, "UPSTREAM_TIMEOUT", 2):

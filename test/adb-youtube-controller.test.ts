@@ -64,39 +64,34 @@ metadata: size=5, description=The Shadow Elite, Behemoth, The Shadow Elite`);
 });
 
 describe("AdbYoutubeController", () => {
-  it("toggles TV power through ssh adb", async () => {
+  it.each([
+    ["power", (controller: AdbYoutubeController) => controller.togglePower(), "'shell' 'input' 'keyevent' 'KEYCODE_POWER'"],
+    ["play", (controller: AdbYoutubeController) => controller.play(), "'shell' 'input' 'keyevent' 'KEYCODE_MEDIA_PLAY'"],
+    ["pause", (controller: AdbYoutubeController) => controller.pause(), "'shell' 'input' 'keyevent' 'KEYCODE_MEDIA_PAUSE'"],
+    ["open video", (controller: AdbYoutubeController) => controller.playVideo("GF3wagWwHjM"),
+      "'shell' 'am' 'start' '-a' 'android.intent.action.VIEW' '-d' 'https://www.youtube.com/watch?v=GF3wagWwHjM'"],
+  ] as const)("%s sends the explicit action to the configured Pi and TV", async (_action, act, remoteAction) => {
     const calls: Array<{ command: string; args: string[] }> = [];
-    const controller = new AdbYoutubeController(makeConfig("/tmp/show-manager"), async (command, args) => {
+    const config = { ...makeConfig("/tmp/show-manager"), raspSshTarget: "test-pi", adbTvTarget: "192.0.2.2:5555" };
+    const controller = new AdbYoutubeController(config, async (command, args) => {
       calls.push({ command, args });
       return { stdout: "", stderr: "" };
     });
 
-    await controller.togglePower();
+    await act(controller);
 
-    expect(calls).toEqual([
-      { command: "ssh", args: ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "rasp", remotePrefix + "'connect' '192.168.1.104:5555'"] },
-      { command: "ssh", args: ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "rasp", remotePrefix + "'-s' '192.168.1.104:5555' 'shell' 'input' 'keyevent' 'KEYCODE_POWER'"] },
-    ]);
-  });
-
-  it("starts videos through ssh adb", async () => {
-    const calls: Array<{ command: string; args: string[] }> = [];
-    const controller = new AdbYoutubeController(makeConfig("/tmp/show-manager"), async (command, args) => {
-      calls.push({ command, args });
-      return { stdout: "", stderr: "" };
-    });
-
-    await controller.playVideo("GF3wagWwHjM");
-
-    expect(calls).toEqual([
-      { command: "ssh", args: ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "rasp", remotePrefix + "'connect' '192.168.1.104:5555'"] },
-      {
-        command: "ssh",
-        args: [
-          "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "rasp",
-          remotePrefix + "'-s' '192.168.1.104:5555' 'shell' 'am' 'start' '-a' 'android.intent.action.VIEW' '-d' 'https://www.youtube.com/watch?v=GF3wagWwHjM'",
-        ],
-      },
+    expect(calls).toHaveLength(2);
+    for (const { command, args } of calls) {
+      expect(command).toBe("ssh");
+      const flags = args.slice(0, -2);
+      const options = flags.flatMap((flag, index) => flag === "-o" ? [flags[index + 1]] : []);
+      expect(flags).toContain("-T");
+      expect(options).toEqual(expect.arrayContaining(["BatchMode=yes", "ConnectTimeout=5"]));
+      expect(args.at(-2)).toBe(config.raspSshTarget);
+    }
+    expect(calls.map(({ args }) => args.at(-1))).toEqual([
+      remotePrefix + "'connect' '192.0.2.2:5555'",
+      remotePrefix + "'-s' '192.0.2.2:5555' " + remoteAction,
     ]);
   });
 });

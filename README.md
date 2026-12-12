@@ -575,7 +575,7 @@ Run `npm run test:node` for the dependency-free admission regression tests.
 ```bash
 ./scripts/with-node.sh node --version
 ./scripts/with-node.sh npm ci                 # only for the approved locked dependency set
-./scripts/with-node.sh npm run test           # isolated checkout: some tests rebuild dist
+./scripts/with-node.sh npm run test
 ./scripts/with-node.sh npm run check
 ./scripts/with-node.sh npm run build          # not over live dist as a disposable check
 ./scripts/with-node.sh npm run dev:server     # only with live-start authorization

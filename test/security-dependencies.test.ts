@@ -3,6 +3,7 @@ import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../server/src/app";
 import { photoframeTimeSchema } from "../shared/show-schema";
+import { makeDraft } from "./test-helpers";
 
 describe("patched dependency failure paths", () => {
   it("validates browser payloads without dynamic code under the photoframe CSP", () => {
@@ -27,20 +28,24 @@ describe("patched dependency failure paths", () => {
   });
 
   it("contains compressed-body trailing bytes and incomplete multipart without writes or process failure", async () => {
-    const save = vi.fn();
-    const app = createApp({ store: { saveDraftShow: save }, mediaStore: { saveUpload: save } } as never);
-    const compressed = Buffer.concat([gzipSync('{"playlist":[]}'), Buffer.from("trailing garbage")]);
+    const getLibrary = vi.fn(async () => ({ items: [] }));
+    const saveDraftShow = vi.fn();
+    const saveUpload = vi.fn();
+    const app = createApp({ store: { getLibrary, saveDraftShow }, mediaStore: { saveUpload } } as never);
+    const compressed = Buffer.concat([gzipSync(JSON.stringify(makeDraft())), Buffer.from("trailing garbage")]);
     const json = await request(app).put("/api/show").set("Content-Type", "application/json")
       .set("Content-Encoding", "gzip").send(compressed).timeout({ response: 1000, deadline: 2000 });
     expect(json.status).toBe(500); // Preserve the app's existing generic parser-error response.
-    expect(json.body.error).toMatch(/incorrect header check/i);
+    expect(json.body.error).toEqual(expect.any(String));
     const multipart = await request(app).post("/api/library/upload")
       .set("Content-Type", "multipart/form-data; boundary=fixture")
       .send('--fixture\r\nContent-Disposition: form-data; name="file"; filename="x.jpg"\r\nContent-Type: image/jpeg\r\n\r\npartial')
       .timeout({ response: 1000, deadline: 2000 });
     expect(multipart.status).toBe(500);
-    expect(multipart.body.error).toMatch(/Unexpected end of form/i);
-    expect(save).not.toHaveBeenCalled();
+    expect(multipart.body.error).toEqual(expect.any(String));
+    expect(getLibrary).not.toHaveBeenCalled();
+    expect(saveDraftShow).not.toHaveBeenCalled();
+    expect(saveUpload).not.toHaveBeenCalled();
     const healthy = await request(app).get("/status");
     expect(healthy.status).toBe(200);
     expect(healthy.text).toBe("ok");

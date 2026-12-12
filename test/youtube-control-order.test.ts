@@ -92,7 +92,12 @@ describe("authoritative YouTube control ordering", () => {
   it.each(["remove", "clear", "radio", "playlist", "add-next", "shuffle", "pippalot-missing"] as const)(
     "%s cannot mutate an in-flight selection before it is committed", async (operation) => {
       const f = await fixture();
-      f.add("GF3wagWwHjM"); f.add("Kdg4DLAPC4A");
+      const before = ["GF3wagWwHjM", "Kdg4DLAPC4A"];
+      if (operation === "shuffle") {
+        before.push("Tb0MC0jFv6M");
+        vi.spyOn(Math, "random").mockReturnValue(0);
+      }
+      for (const id of before) f.add(id);
       const selected = f.store.firstPending()!;
       f.store.importConfirmedVideos([{ videoId: "NP0H491rRFU" }]);
       const playlist = f.store.createPlaylist("empty fixture");
@@ -114,7 +119,7 @@ describe("authoritative YouTube control ordering", () => {
         const mutation = mutations[operation]().catch((error: unknown) => error);
         started.push(mutation);
         await Promise.resolve();
-        expect(f.store.getQueue().items.map((item) => item.videoId)).toEqual(["GF3wagWwHjM", "Kdg4DLAPC4A"]);
+        expect(f.store.getQueue().items.map((item) => item.videoId)).toEqual(before);
         expect(f.store.getQueue().currentItemId).toBeNull();
         barrier.resolve();
         await tick;
@@ -123,7 +128,10 @@ describe("authoritative YouTube control ordering", () => {
         if (operation === "clear" || operation === "playlist") expect(ids).toEqual([]);
         else if (operation === "radio") expect(ids).toEqual(["NP0H491rRFU"]);
         else if (operation === "add-next") expect(ids).toEqual(["GF3wagWwHjM", "NP0H491rRFU", "Kdg4DLAPC4A"]);
-        else expect(ids).toEqual(["GF3wagWwHjM", "Kdg4DLAPC4A"]);
+        else if (operation === "shuffle") {
+          expect(ids).toEqual(["GF3wagWwHjM", "Tb0MC0jFv6M", "Kdg4DLAPC4A"]);
+          expect(f.store.getQueue().currentItemId).toBe(selected.id);
+        } else expect(ids).toEqual(before);
         if (operation === "clear") expect(f.events).toEqual(["launch:GF3wagWwHjM", "pause"]);
         if (operation === "pippalot-missing") expect(result).toBeInstanceOf(Error);
       } finally {

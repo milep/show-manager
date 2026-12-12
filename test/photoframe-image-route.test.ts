@@ -103,16 +103,29 @@ describe("single photoframe image replacement", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
-  it("preserves the old file and cleans scratch data if conversion fails", async () => {
-    await upload(services, image("previous"));
-    const previous = await services.photoframeImage.read();
-    run.mockRejectedValueOnce(new Error("Synthetic decoder failure"));
-    const failed = await upload(services, image("invalid encoded content"));
-    expect(failed.status).toBe(500);
-    expect(await services.photoframeImage.read()).toEqual(previous);
-    expect(await readdir(services.paths.runtimeDir).then(names => names.filter(name => name.startsWith("photoframe-upload-")))).toEqual([]);
-    expect((await upload(services, image("recovery"))).status).toBe(200);
-  });
+  it.each([["decoder error", 500], ["output over 5 MiB", 400]] as const)(
+    "preserves the current image and cleans scratch data after %s", async (failure, status) => {
+      const app = createApp(services);
+      const before = await readdir(services.paths.runtimeDir);
+      const previous = await upload(services, image("previous")).expect(200);
+      const shown = await request(app).get("/assets/photoframe-current.png").expect(200);
+      if (failure === "decoder error") {
+        run.mockRejectedValueOnce(new Error("Synthetic decoder failure"));
+      } else {
+        run.mockImplementationOnce(async (_command, args) => {
+          await writeFile(args.at(-1)!, Buffer.concat([png, Buffer.alloc(5 * 1024 * 1024 + 1 - png.length)]));
+          return { stdout: "", stderr: "" };
+        });
+      }
+      await upload(services, image("candidate")).expect(status);
+      const metadata = await request(app).get("/api/photoframe/time").expect(200);
+      expect(metadata.body.imageVersion).toBe(previous.body.imageVersion);
+      const current = await request(app).get("/assets/photoframe-current.png").expect(200);
+      expect(current.body).toEqual(shown.body);
+      expect((await readdir(services.paths.runtimeDir)).sort()).toEqual(before.sort());
+      await upload(services, image("recovery")).expect(200);
+    },
+  );
 
   it("serializes replacements without hiding the old image while conversion is pending", async () => {
     await services.photoframeImage.replace(image("old"));

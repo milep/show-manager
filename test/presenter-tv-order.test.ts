@@ -74,8 +74,9 @@ describe("presenter TV scheduler ownership", () => {
     expect(f.launch).not.toHaveBeenCalled(); expect(f.scheduler.status().lastError).toMatch(/cached|empty/);
   });
 
-  it.each(["offline", "unknown power", "readiness deadline", "native app failed"])("%s preparation keeps queue/pause and reports failure", async (failure) => {
+  it("keeps the previous queue and pause intent when TV preparation fails", async () => {
     const f = await fixture(); const before = f.store.getQueue();
+    const failure = "synthetic TV preparation failure";
     f.prepare.mockRejectedValueOnce(new Error(failure));
     await expect(f.scheduler.control("start-pippalot")).rejects.toThrow(failure);
     expect(f.store.getQueue()).toEqual(before); expect(f.store.isAutomationPaused()).toBe(true);

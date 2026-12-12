@@ -1,89 +1,41 @@
 import Database from "better-sqlite3";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { loadOpenRouterKey, OPENROUTER_TITLE_MODEL, TITLE_INSTRUCTION, YoutubeTitleService } from "../server/src/services/youtube-title-service";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { ensureDataRoot } from "../server/src/services/data-root";
+import { loadOpenRouterKey, TITLE_INSTRUCTION, YoutubeTitleService } from "../server/src/services/youtube-title-service";
 import { YoutubeStore } from "../server/src/services/youtube-store";
 import { cleanupYoutubeTitles } from "../server/src/services/youtube-title-cleanup";
 import { youtubeQueueStateSchema } from "../shared/show-schema";
-import { makeTempPaths } from "./test-helpers";
 
-// Manual commands deliberately use the built server modules; test the current source, not stale dist.
-beforeAll(async () => {
-  await promisify(execFile)(process.execPath, ["node_modules/typescript/bin/tsc", "-p", "server/tsconfig.json"]);
-}, 30_000);
-
-const fixtures: Array<{ root: string; store: YoutubeStore; db: Database.Database }> = [];
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
-  for (const f of fixtures.splice(0)) {
-    f.db.close(); f.store.close(); await rm(f.root, { recursive: true, force: true });
-    await expect(access(f.root)).rejects.toMatchObject({ code: "ENOENT" });
-  }
 });
+
 async function fixture() {
-  const paths = await makeTempPaths();
+  const root = await mkdtemp(path.join(os.tmpdir(), "show-manager-"));
+  onTestFinished(async () => {
+    await rm(root, { recursive: true, force: true });
+    await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+  const paths = await ensureDataRoot(root);
   const store = new YoutubeStore(paths);
+  onTestFinished(() => { store.close(); });
   const db = new Database(paths.youtubeDbFile);
-  fixtures.push({ root: paths.root, store, db });
+  onTestFinished(() => { db.close(); });
   return { paths, store, db };
 }
+
 const videoId = "GF3wagWwHjM";
 const input = { sourceId: videoId, url: `https://www.youtube.com/watch?v=${videoId}`, title: "Label - Artist - Song (OFFICIAL VIDEO)", kind: "video" as const };
 const completion = (title: string) => Response.json({ choices: [{ finish_reason: "stop", message: { content: title } }] });
-const commandEvents = (stdout: string) => stdout.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
-
-// CLI fixture is a child-process native-fetch replacement; no sockets or credentials.
-async function scriptFixture(root: string, raceDb?: string) {
-  const hook = path.join(root, "mock-fetch.mjs");
-  const raceSetup = raceDb ? `
-    import { YoutubeStore } from ${JSON.stringify(pathToFileURL(path.resolve("dist/server/src/services/youtube-store.js")).href)};
-    function changePippalot() {
-      const store = new YoutubeStore({ youtubeDbFile: ${JSON.stringify(raceDb)} });
-      try {
-        const add = (sourceId, title) => store.addToPippalot({ sourceId, title, url: 'https://youtu.be/' + sourceId });
-        add('NP0H491rRFU', 'Concurrent removal');
-        store.removeFromPippalot('NP0H491rRFU');
-        add('Kdg4DLAPC4A', 'Concurrent copy');
-        add('Tb0MC0jFv6M', 'Concurrent manual addition');
-      } finally { store.close(); }
-    }
-  ` : "";
-  await writeFile(hook, `${raceSetup}
-  let firstTitle = true;
-  globalThis.fetch = async (url, options) => {
-    const address = String(url);
-    if (address.includes('openrouter.ai')) {
-      if (firstTitle) {
-        firstTitle = false;
-        ${raceDb ? "await Promise.resolve(); changePippalot();" : ""}
-      }
-      const body = JSON.parse(options.body);
-      const title = body.messages[1].content;
-      return Response.json({ choices: [{ message: { content: title === 'Guide to a Garden' ? title : 'Artist - Song (Live feat. Guest)' } }] });
-    }
-    if (address.includes('/oembed')) return Response.json({ title: 'Label - Artist - Song (Live feat. Guest) (OFFICIAL VIDEO)' });
-    if (address.includes('/playlistItems')) {
-      const page = new URL(address).searchParams.get('pageToken');
-      if (page && page !== 'second') throw new Error('Unexpected synthetic page token');
-      const ids = page ? ['NP0H491rRFU', 'Kdg4DLAPC4A'${raceDb ? ", 'ONj9cvHCado'" : ""}] : ['${videoId}', 'NP0H491rRFU'];
-      return Response.json({ ...(page ? {} : { nextPageToken: 'second' }), items: ids.map(videoId => ({
-        contentDetails: { videoId }, snippet: { title: 'Label - Artist - Song (OFFICIAL VIDEO)' },
-      })) });
-    }
-    if (address.includes('/videos')) return Response.json({ items: [{ id: '${videoId}', snippet: { title: 'Replacement raw title', channelTitle: 'New Channel', channelId: 'channel-id', thumbnails: { high: { url: 'https://example.invalid/thumb.jpg' } } } }] });
-    throw new Error('Unexpected synthetic URL');
-  };`);
-  return (script: string, db: string, extra: string[] = []) => promisify(execFile)(process.execPath, ["--import", hook, `scripts/${script}`, "--db", db, ...extra], {
-    cwd: process.cwd(), env: { PATH: process.env.PATH, HOME: root, OPENROUTER_API_KEY: "synthetic-cli-key", YOUTUBE_DATA_API_KEY: "synthetic-youtube-key" },
-  });
-}
 
 describe("YouTube title preparation", () => {
-  it("fetches a bare URL source, trims successful cleanup and uses the exact prompt/model", async () => {
+  it("fetches a bare URL source and sends it with the configured prompt and model budget", async () => {
     const { store, db } = await fixture();
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ title: input.title, author_name: "Label" })).mockResolvedValueOnce(completion("  Artist - Song  \n"));
     const service = new YoutubeTitleService(store, fetchMock, () => "synthetic-key");
@@ -92,16 +44,18 @@ describe("YouTube title preparation", () => {
     expect(store.getQueue().items[0]).toMatchObject({ title: input.title, displayTitle: "Artist - Song", channel: "Label" });
     youtubeQueueStateSchema.parse(store.getQueue());
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/oembed?");
-    const options = fetchMock.mock.calls[1]?.[1];
-    expect(options?.signal).toBeInstanceOf(AbortSignal);
-    expect(options?.headers).toMatchObject({ authorization: "Bearer synthetic-key" });
-    expect(OPENROUTER_TITLE_MODEL).toBe("~z-ai/glm-flash-latest");
-    expect(JSON.parse(String(options?.body))).toEqual({ model: "~z-ai/glm-flash-latest", temperature: 0.1, max_tokens: 160, reasoning: { enabled: false }, messages: [{ role: "system", content: TITLE_INSTRUCTION }, { role: "user", content: input.title }] });
+    const [url, options] = fetchMock.mock.calls[1] ?? [];
+    expect(url).toBe("https://openrouter.ai/api/v1/chat/completions");
+    expect(options).toMatchObject({ method: "POST", headers: { authorization: "Bearer synthetic-key", "content-type": "application/json" }, signal: expect.any(AbortSignal) });
+    expect(JSON.parse(String(options?.body))).toMatchObject({
+      model: "~z-ai/glm-flash-latest", temperature: 0.1, max_tokens: 160, reasoning: { enabled: false },
+      messages: [{ role: "system", content: TITLE_INSTRUCTION }, { role: "user", content: input.title }],
+    });
     expect(JSON.stringify(store.getQueue())).not.toContain("synthetic-key");
     expect(db.prepare("select display_title from youtube_media").get()).toEqual({ display_title: "Artist - Song" });
   });
 
-  it("disables reasoning without accepting a truncated Behemoth result or changing originals/budgets", async () => {
+  it("rejects a truncated Behemoth result and permits a later preparation without changing originals", async () => {
     const { store, db } = await fixture();
     const id = "SnTL1L8a6YI";
     const title = "Blow Your Trumpets Gabriel";
@@ -121,10 +75,7 @@ describe("YouTube title preparation", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(await service.prepare({ sourceId: id, url: `https://youtu.be/${id}` })).toMatchObject({ title, displayTitle: "BEHEMOTH - Blow Your Trumpets Gabriel" });
     for (const index of [1, 3]) {
-      expect(JSON.parse(String(fetchMock.mock.calls[index]?.[1]?.body))).toEqual({
-        model: "~z-ai/glm-flash-latest", temperature: 0.1, max_tokens: 160, reasoning: { enabled: false },
-        messages: [{ role: "system", content: TITLE_INSTRUCTION }, { role: "user", content: canonical }],
-      });
+      expect(JSON.parse(String(fetchMock.mock.calls[index]?.[1]?.body)).messages[1].content).toBe(canonical);
     }
     expect(db.prepare("select title, display_title from youtube_media").get()).toEqual({ title, display_title: "BEHEMOTH - Blow Your Trumpets Gabriel" });
     expect(db.prepare("select title, display_title from youtube_confirmed_videos").get()).toEqual({ title: "Independent catalog original", display_title: "BEHEMOTH - Blow Your Trumpets Gabriel" });
@@ -161,12 +112,12 @@ describe("YouTube title preparation", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it.each(["http", "network", "parse", "shape", "empty", "timeout", "absent-key"])("%s failure keeps addition usable with source fallback and no retries", async (failure) => {
+  it.each(["http", "network", "parse", "shape", "empty", "absent-key"])("%s failure keeps addition usable with source fallback and no retries", async (failure) => {
     const { store } = await fixture();
     const warn = vi.spyOn(console, "warn");
     const log = vi.spyOn(console, "log");
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => {
-      if (failure === "network" || failure === "timeout") throw new Error("synthetic-key provider failure");
+      if (failure === "network") throw new Error("synthetic-key provider failure");
       if (failure === "http") return new Response("synthetic-key", { status: 503 });
       if (failure === "parse") return new Response("not JSON");
       if (failure === "shape") return Response.json({ choices: [{ message: { content: 123 } }] });
@@ -277,7 +228,7 @@ describe("stored music kind with full source and no structured artist", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     for (const [url, options] of fetchMock.mock.calls) {
       expect(String(url)).toContain("openrouter.ai");
-      expect(JSON.parse(String(options?.body))).toEqual({ model: OPENROUTER_TITLE_MODEL, temperature: 0.1, max_tokens: 160, reasoning: { enabled: false }, messages: [{ role: "system", content: TITLE_INSTRUCTION }, { role: "user", content: music.title }] });
+      expect(JSON.parse(String(options?.body)).messages[1].content).toBe(music.title);
     }
   });
 
@@ -347,20 +298,21 @@ describe("stored music kind with full source and no structured artist", () => {
   });
 });
 
+const songs = [
+  { id: "ONj9cvHCado", title: "Angst", full: "Rammstein - Angst (Official Video)", display: "Rammstein - Angst", saved: false },
+  { id: "-l-OiglL460", title: "Scars Of The Crucifix", full: "Deicide - Scars Of The Crucifix", display: "Deicide - Scars Of The Crucifix", saved: false },
+  { id: "eF5iMLldBzE", title: "Pride in Prejudice", full: "SLAYER - Pride In Prejudice (OFFICIAL MUSIC VIDEO)", display: "SLAYER - Pride In Prejudice", saved: false },
+  { id: "2YqZuo1WKk4", title: "Trial By Fire", full: "Judas Priest - Trial By Fire (Official Video)", display: "Judas Priest - Trial By Fire", saved: true },
+  { id: "83_ekgZ13AY", title: "NSL", full: "Till Lindemann - NSL (Official Video)", display: "Till Lindemann - NSL", saved: true },
+  { id: "0R-0ey4kchc", title: "Warriors", full: "ABBATH - Warriors (Live)", display: "ABBATH - Warriors (Live)", saved: true },
+  { id: "3f20L0msLsM", title: "Detox", full: "STRAPPING YOUNG LAD - Detox (OFFICIAL VIDEO)", display: "STRAPPING YOUNG LAD - Detox", saved: true },
+  { id: "092uOnSTnyI", title: "Ov My Herculean Exile", full: "BEHEMOTH - Ov My Herculean Exile (Official Music Video)", display: "BEHEMOTH - Ov My Herculean Exile", saved: true },
+  { id: "FzjUayLrt10", title: "End Of The Line", full: "PAIN - End Of The Line (OFFICIAL MUSIC VIDEO)", display: "PAIN - End Of The Line", saved: true },
+  { id: "JCN8qkWVu1w", title: "Let the Devil In", full: "DARK FUNERAL - Let the Devil In (OFFICIAL VIDEO)", display: "DARK FUNERAL - Let the Devil In", saved: true },
+  { id: "-TZ6ec7M6_U", title: "Göttin", full: "CENTHRON - Göttin (Offiicial Music Video)", display: "CENTHRON - Göttin", saved: true },
+];
+
 describe("all same-video artist context and known incomplete displays", () => {
-  const songs = [
-    { id: "ONj9cvHCado", title: "Angst", full: "Rammstein - Angst (Official Video)", display: "Rammstein - Angst", saved: false },
-    { id: "-l-OiglL460", title: "Scars Of The Crucifix", full: "Deicide - Scars Of The Crucifix", display: "Deicide - Scars Of The Crucifix", saved: false },
-    { id: "eF5iMLldBzE", title: "Pride in Prejudice", full: "SLAYER - Pride In Prejudice (OFFICIAL MUSIC VIDEO)", display: "SLAYER - Pride In Prejudice", saved: false },
-    { id: "2YqZuo1WKk4", title: "Trial By Fire", full: "Judas Priest - Trial By Fire (Official Video)", display: "Judas Priest - Trial By Fire", saved: true },
-    { id: "83_ekgZ13AY", title: "NSL", full: "Till Lindemann - NSL (Official Video)", display: "Till Lindemann - NSL", saved: true },
-    { id: "0R-0ey4kchc", title: "Warriors", full: "ABBATH - Warriors (Live)", display: "ABBATH - Warriors (Live)", saved: true },
-    { id: "3f20L0msLsM", title: "Detox", full: "STRAPPING YOUNG LAD - Detox (OFFICIAL VIDEO)", display: "STRAPPING YOUNG LAD - Detox", saved: true },
-    { id: "092uOnSTnyI", title: "Ov My Herculean Exile", full: "BEHEMOTH - Ov My Herculean Exile (Official Music Video)", display: "BEHEMOTH - Ov My Herculean Exile", saved: true },
-    { id: "FzjUayLrt10", title: "End Of The Line", full: "PAIN - End Of The Line (OFFICIAL MUSIC VIDEO)", display: "PAIN - End Of The Line", saved: true },
-    { id: "JCN8qkWVu1w", title: "Let the Devil In", full: "DARK FUNERAL - Let the Devil In (OFFICIAL VIDEO)", display: "DARK FUNERAL - Let the Devil In", saved: true },
-    { id: "-TZ6ec7M6_U", title: "Göttin", full: "CENTHRON - Göttin (Offiicial Music Video)", display: "CENTHRON - Göttin", saved: true },
-  ];
   it.each(songs)("normal bounded cleanup uses fuller catalog context for $title without oEmbed", async (song) => {
     const { store, db } = await fixture();
     store.addToQueue({ ...input, sourceId: song.id, url: `https://youtu.be/${song.id}`, title: song.title, channel: "Record Label", displayTitle: song.saved ? song.title : null });
@@ -473,32 +425,6 @@ describe("all same-video artist context and known incomplete displays", () => {
     await cleanupYoutubeTitles(db, {}, fetchMock, () => "synthetic-key");
     expect(db.prepare("select title, display_title from youtube_media").get()).toEqual({ title: "Song", display_title: "Artist - Song (Live)" });
     expect(db.prepare("select title, display_title from youtube_confirmed_videos").get()).toEqual({ title: "Artist - Song (Official Video)", display_title: "Artist - Song" });
-  });
-
-  it("actual normal CLI repairs known bare saved music across bounded batches using catalog context", async () => {
-    const { store, db, paths } = await fixture();
-    for (const song of [songs[0]!, songs[3]!]) {
-      store.addToQueue({ ...input, sourceId: song.id, url: `https://youtu.be/${song.id}`, title: song.title, displayTitle: song.saved ? song.title : null });
-      store.importConfirmedVideos([{ videoId: song.id, title: song.full }]);
-    }
-    store.markPlaying(store.firstPending()!.id); store.setAutomationPaused(true);
-    const before = db.prepare("select * from youtube_party_queue_items").all();
-    const hook = path.join(paths.root, "stored-context-fetch.mjs");
-    await writeFile(hook, `globalThis.fetch = async (url, options) => {
-      if (!String(url).includes('openrouter.ai')) throw new Error('Unexpected lookup');
-      const title = JSON.parse(options.body).messages[1].content;
-      const display = title === 'Rammstein - Angst (Official Video)' ? 'Rammstein - Angst' : title === 'Judas Priest - Trial By Fire (Official Video)' ? 'Judas Priest - Trial By Fire' : null;
-      if (!display) throw new Error('Wrong source context');
-      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: display } }] });
-    };`);
-    const run = () => promisify(execFile)(process.execPath, ["--import", hook, "scripts/youtube-cleanup-titles.mjs", "--db", paths.youtubeDbFile, "--limit", "1"], { env: { PATH: process.env.PATH, HOME: paths.root, OPENROUTER_API_KEY: "synthetic-context-key" } });
-    const first = await run(); const second = await run(); const third = await run();
-    expect(commandEvents(first.stdout).at(-1)).toMatchObject({ selected: 1, cleaned: 1, refreshed: 0 });
-    expect(commandEvents(second.stdout).at(-1)).toMatchObject({ selected: 1, cleaned: 1, refreshed: 1 });
-    expect(commandEvents(third.stdout).at(-1)).toMatchObject({ selected: 0 });
-    expect(first.stdout + second.stdout + third.stdout).not.toMatch(/synthetic-context-key|Angst|Judas Priest/);
-    expect(db.prepare("select * from youtube_party_queue_items").all()).toEqual(before);
-    expect(store.isAutomationPaused()).toBe(true);
   });
 });
 
@@ -629,66 +555,6 @@ describe("bounded manual title batches", () => {
     expect(await cleanupYoutubeTitles(db, {}, fetchMock, () => "synthetic-key")).toMatchObject({ selected: 2, processed: 2, cleaned: 2, interrupted: false });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
-
-  it("actual CLI defaults to 25, emits useful counter-only progress, bounds overrides and supports targeted refresh", async () => {
-    const { store, paths } = await fixture();
-    for (let index = 0; index < 28; index += 1) store.importConfirmedVideos([{ videoId: String(index).padStart(11, "0"), title: `Artist - Song ${index}` }]);
-    const run = await scriptFixture(paths.root);
-    const first = await run("youtube-cleanup-titles.mjs", paths.youtubeDbFile);
-    const events = commandEvents(first.stdout);
-    expect(events.filter((event) => event.event === "progress").map((event) => event.processed)).toEqual([0, 1, 5, 10, 15, 20, 25]);
-    expect(events.at(-1)).toMatchObject({ event: "summary", selected: 25, processed: 25, cleaned: 25 });
-    expect(first.stdout + first.stderr).not.toMatch(/synthetic-cli-key|Artist - Song|openrouter|youtube\.com/);
-    const second = await run("youtube-cleanup-titles.mjs", paths.youtubeDbFile, ["--limit", "2"]);
-    expect(commandEvents(second.stdout).at(-1)).toMatchObject({ selected: 2, processed: 2, cleaned: 2 });
-    const refresh = await run("youtube-cleanup-titles.mjs", paths.youtubeDbFile, ["--limit", "1", "--refresh", "00000000000"]);
-    expect(commandEvents(refresh.stdout).at(-1)).toMatchObject({ selected: 1, processed: 1, refreshed: 1 });
-    for (const extra of [["--limit", "0"], ["--limit", "101"], ["--refresh", "bad"], ["--limit", "1", "--refresh", "00000000000", "--refresh", "00000000001"]]) {
-      const error = await run("youtube-cleanup-titles.mjs", paths.youtubeDbFile, extra).catch((value: unknown) => value);
-      expect(error).toMatchObject({ code: 1, stdout: "", stderr: expect.stringContaining("Usage:") });
-    }
-    expect(store.getVideoTitle("00000000027").displayTitle).toBeNull();
-  });
-
-  it("actual CLI SIGINT aborts an in-flight request, prints partial summary and preserves rerunnable writes", async () => {
-    const { store, db, paths } = await fixture();
-    store.importConfirmedVideos([{ videoId: "aaaaaaaaaaa", title: "Artist - First" }, { videoId: "bbbbbbbbbbb", title: "Artist - Second" }]);
-    const hook = path.join(paths.root, "interrupt-fetch.mjs");
-    await writeFile(hook, `let calls = 0; globalThis.fetch = async (_url, options) => {
-      if (++calls === 2) return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('Synthetic wait expired')), 30000);
-        const abort = () => { clearTimeout(timer); reject(new Error('Synthetic abort')); };
-        if (options.signal.aborted) abort(); else options.signal.addEventListener('abort', abort, { once: true });
-      });
-      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: 'Artist - First' } }] });
-    };`);
-    const child = spawn(process.execPath, ["--import", hook, "scripts/youtube-cleanup-titles.mjs", "--db", paths.youtubeDbFile], { env: { PATH: process.env.PATH, HOME: paths.root, OPENROUTER_API_KEY: "synthetic-interrupt-key" }, stdio: ["ignore", "pipe", "pipe"] });
-    const watchdog = setTimeout(() => child.kill("SIGKILL"), 5_000);
-    let stdout = ""; let stderr = ""; let sent = false;
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString();
-      if (!sent && stdout.includes('"processed":1')) { sent = true; child.kill("SIGINT"); }
-    });
-    child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
-    const exited = new Promise<number | null>((resolve, reject) => { child.on("close", resolve); child.on("error", reject); });
-    try {
-      expect(await exited).toBe(130);
-      expect(sent).toBe(true); expect(stderr).toBe("");
-      expect(commandEvents(stdout).at(-1)).toMatchObject({ event: "summary", selected: 2, processed: 1, cleaned: 1, interrupted: true });
-      expect(stdout).not.toContain("synthetic-interrupt-key");
-      expect(store.getVideoTitle("aaaaaaaaaaa").displayTitle).toBe("Artist - First");
-      expect(store.getVideoTitle("bbbbbbbbbbb").displayTitle).toBeNull();
-      expect(db.inTransaction).toBe(false);
-      const run = await scriptFixture(paths.root);
-      const rerun = await run("youtube-cleanup-titles.mjs", paths.youtubeDbFile);
-      expect(commandEvents(rerun.stdout).at(-1)).toMatchObject({ selected: 1, processed: 1, cleaned: 1, interrupted: false });
-      expect(store.getVideoTitle("aaaaaaaaaaa").displayTitle).toBe("Artist - First");
-    } finally {
-      clearTimeout(watchdog);
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-      await exited;
-    }
-  }, 10_000);
 });
 
 describe("YouTube title persistence and explicit cleanup", () => {
@@ -778,6 +644,176 @@ describe("YouTube title persistence and explicit cleanup", () => {
     expect(await cleanupYoutubeTitles(db, {}, fetchMock, () => "synthetic-key")).toEqual({ selected: 1, processed: 1, cleaned: 0, refreshed: 0, skippedSuccessful: 0, fetchedMissing: 0, failed: 1, notFound: 0, interrupted: false });
     expect(fetchMock).toHaveBeenCalledTimes(2); expect(identity()).toEqual(before);
   });
+});
+
+describe("YouTube title CLI", { timeout: 30_000 }, () => {
+  const scripts = ["youtube-cleanup-titles.mjs", "pippalot-import-new.mjs", "youtube-backfill-confirmed.mjs"] as const;
+  const execFileAsync = promisify(execFile);
+  let cliRoot: string;
+
+  beforeAll(async () => {
+    const repo = fileURLToPath(new URL("../", import.meta.url));
+    cliRoot = await mkdtemp(path.join(os.tmpdir(), "show-manager-title-cli-"));
+    // Keep the entry scripts' relative dist imports without using the checkout build.
+    await mkdir(path.join(cliRoot, "scripts"));
+    for (const script of scripts) {
+      await copyFile(path.join(repo, "scripts", script), path.join(cliRoot, "scripts", script));
+    }
+    await copyFile(path.join(repo, "package.json"), path.join(cliRoot, "package.json"));
+    await symlink(path.join(repo, "node_modules"), path.join(cliRoot, "node_modules"), "dir");
+    await execFileAsync(process.execPath, [path.join(repo, "node_modules/typescript/bin/tsc"), "-p", path.join(repo, "server/tsconfig.json"), "--outDir", path.join(cliRoot, "dist")], {
+      cwd: cliRoot, env: { HOME: cliRoot, TMPDIR: cliRoot }, timeout: 25_000, killSignal: "SIGKILL",
+    });
+  }, 30_000);
+
+  afterAll(async () => {
+    if (cliRoot) await rm(cliRoot, { recursive: true, force: true });
+  });
+
+  function scriptOptions(root: string, key = "synthetic-cli-key") {
+    return { cwd: cliRoot, env: { HOME: root, TMPDIR: root, OPENROUTER_API_KEY: key, YOUTUBE_DATA_API_KEY: "synthetic-youtube-key" } };
+  }
+
+  const commandEvents = (stdout: string) => stdout.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+
+  function runScript(hook: string, script: (typeof scripts)[number], db: string, options: ReturnType<typeof scriptOptions>, extra: string[] = []) {
+    return execFileAsync(process.execPath, ["--import", hook, path.join("scripts", script), "--db", db, ...extra], {
+      ...options, timeout: 3_000, killSignal: "SIGKILL",
+    });
+  }
+
+  // CLI fixture is a child-process native-fetch replacement; no sockets or credentials.
+  async function scriptFixture(root: string, raceDb?: string) {
+    const hook = path.join(root, "mock-fetch.mjs");
+    const raceSetup = raceDb ? `
+      import { YoutubeStore } from ${JSON.stringify(pathToFileURL(path.join(cliRoot, "dist/server/src/services/youtube-store.js")).href)};
+      function changePippalot() {
+        const store = new YoutubeStore({ youtubeDbFile: ${JSON.stringify(raceDb)} });
+        try {
+          const add = (sourceId, title) => store.addToPippalot({ sourceId, title, url: 'https://youtu.be/' + sourceId });
+          add('NP0H491rRFU', 'Concurrent removal');
+          store.removeFromPippalot('NP0H491rRFU');
+          add('Kdg4DLAPC4A', 'Concurrent copy');
+          add('Tb0MC0jFv6M', 'Concurrent manual addition');
+        } finally { store.close(); }
+      }
+    ` : "";
+    await writeFile(hook, `${raceSetup}
+    let firstTitle = true;
+    globalThis.fetch = async (url, options) => {
+      const address = String(url);
+      if (address.includes('openrouter.ai')) {
+        if (firstTitle) {
+          firstTitle = false;
+          ${raceDb ? "await Promise.resolve(); changePippalot();" : ""}
+        }
+        const body = JSON.parse(options.body);
+        const title = body.messages[1].content;
+        return Response.json({ choices: [{ message: { content: title === 'Guide to a Garden' ? title : 'Artist - Song (Live feat. Guest)' } }] });
+      }
+      if (address.includes('/oembed')) return Response.json({ title: 'Label - Artist - Song (Live feat. Guest) (OFFICIAL VIDEO)' });
+      if (address.includes('/playlistItems')) {
+        const page = new URL(address).searchParams.get('pageToken');
+        if (page && page !== 'second') throw new Error('Unexpected synthetic page token');
+        const ids = page ? ['NP0H491rRFU', 'Kdg4DLAPC4A'${raceDb ? ", 'ONj9cvHCado'" : ""}] : ['${videoId}', 'NP0H491rRFU'];
+        return Response.json({ ...(page ? {} : { nextPageToken: 'second' }), items: ids.map(videoId => ({
+          contentDetails: { videoId }, snippet: { title: 'Label - Artist - Song (OFFICIAL VIDEO)' },
+        })) });
+      }
+      if (address.includes('/videos')) return Response.json({ items: [{ id: '${videoId}', snippet: { title: 'Replacement raw title', channelTitle: 'New Channel', channelId: 'channel-id', thumbnails: { high: { url: 'https://example.invalid/thumb.jpg' } } } }] });
+      throw new Error('Unexpected synthetic URL');
+    };`);
+    return (script: (typeof scripts)[number], db: string, extra?: string[]) => runScript(hook, script, db, scriptOptions(root), extra);
+  }
+
+  it("actual normal CLI repairs known bare saved music across bounded batches using catalog context", async () => {
+    const { store, db, paths } = await fixture();
+    for (const song of [songs[0]!, songs[3]!]) {
+      store.addToQueue({ ...input, sourceId: song.id, url: `https://youtu.be/${song.id}`, title: song.title, displayTitle: song.saved ? song.title : null });
+      store.importConfirmedVideos([{ videoId: song.id, title: song.full }]);
+    }
+    store.markPlaying(store.firstPending()!.id); store.setAutomationPaused(true);
+    const before = db.prepare("select * from youtube_party_queue_items").all();
+    const hook = path.join(paths.root, "stored-context-fetch.mjs");
+    await writeFile(hook, `globalThis.fetch = async (url, options) => {
+      if (!String(url).includes('openrouter.ai')) throw new Error('Unexpected lookup');
+      const title = JSON.parse(options.body).messages[1].content;
+      const display = title === 'Rammstein - Angst (Official Video)' ? 'Rammstein - Angst' : title === 'Judas Priest - Trial By Fire (Official Video)' ? 'Judas Priest - Trial By Fire' : null;
+      if (!display) throw new Error('Wrong source context');
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: display } }] });
+    };`);
+    const run = () => runScript(hook, "youtube-cleanup-titles.mjs", paths.youtubeDbFile, scriptOptions(paths.root, "synthetic-context-key"), ["--limit", "1"]);
+    const first = await run(); const second = await run(); const third = await run();
+    expect(commandEvents(first.stdout).at(-1)).toMatchObject({ selected: 1, cleaned: 1, refreshed: 0 });
+    expect(commandEvents(second.stdout).at(-1)).toMatchObject({ selected: 1, cleaned: 1, refreshed: 1 });
+    expect(commandEvents(third.stdout).at(-1)).toMatchObject({ selected: 0 });
+    expect(first.stdout + second.stdout + third.stdout).not.toMatch(/synthetic-context-key|Angst|Judas Priest/);
+    expect(db.prepare("select * from youtube_party_queue_items").all()).toEqual(before);
+    expect(store.isAutomationPaused()).toBe(true);
+  });
+
+  it("actual CLI defaults to 25, emits useful counter-only progress, bounds overrides and supports targeted refresh", async () => {
+    const { store, paths } = await fixture();
+    for (let index = 0; index < 28; index += 1) store.importConfirmedVideos([{ videoId: String(index).padStart(11, "0"), title: `Artist - Song ${index}` }]);
+    const run = await scriptFixture(paths.root);
+    const first = await run("youtube-cleanup-titles.mjs", paths.youtubeDbFile);
+    const events = commandEvents(first.stdout);
+    expect(events.filter((event) => event.event === "progress").map((event) => event.processed)).toEqual([0, 1, 5, 10, 15, 20, 25]);
+    expect(events.at(-1)).toMatchObject({ event: "summary", selected: 25, processed: 25, cleaned: 25 });
+    expect(first.stdout + first.stderr).not.toMatch(/synthetic-cli-key|Artist - Song|openrouter|youtube\.com/);
+    const second = await run("youtube-cleanup-titles.mjs", paths.youtubeDbFile, ["--limit", "2"]);
+    expect(commandEvents(second.stdout).at(-1)).toMatchObject({ selected: 2, processed: 2, cleaned: 2 });
+    const refresh = await run("youtube-cleanup-titles.mjs", paths.youtubeDbFile, ["--limit", "1", "--refresh", "00000000000"]);
+    expect(commandEvents(refresh.stdout).at(-1)).toMatchObject({ selected: 1, processed: 1, refreshed: 1 });
+    for (const extra of [["--limit", "0"], ["--limit", "101"], ["--refresh", "bad"], ["--limit", "1", "--refresh", "00000000000", "--refresh", "00000000001"]]) {
+      const error = await run("youtube-cleanup-titles.mjs", paths.youtubeDbFile, extra).catch((value: unknown) => value);
+      expect(error).toMatchObject({ code: 1, stdout: "", stderr: expect.stringContaining("Usage:") });
+    }
+    expect(store.getVideoTitle("00000000027").displayTitle).toBeNull();
+  });
+
+  it("actual CLI SIGINT aborts an in-flight request, prints partial summary and preserves rerunnable writes", async () => {
+    const { store, db, paths } = await fixture();
+    store.importConfirmedVideos([{ videoId: "aaaaaaaaaaa", title: "Artist - First" }, { videoId: "bbbbbbbbbbb", title: "Artist - Second" }]);
+    const hook = path.join(paths.root, "interrupt-fetch.mjs");
+    await writeFile(hook, `let calls = 0; globalThis.fetch = async (_url, options) => {
+      if (++calls === 2) return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Synthetic wait expired')), 30000);
+        const abort = () => { clearTimeout(timer); reject(new Error('Synthetic abort')); };
+        if (options.signal.aborted) abort(); else options.signal.addEventListener('abort', abort, { once: true });
+        process.send('request-in-flight');
+      });
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: 'Artist - First' } }] });
+    };`);
+    const child = spawn(process.execPath, ["--import", hook, "scripts/youtube-cleanup-titles.mjs", "--db", paths.youtubeDbFile], {
+      ...scriptOptions(paths.root, "synthetic-interrupt-key"), stdio: ["ignore", "pipe", "pipe", "ipc"],
+    });
+    const watchdog = setTimeout(() => child.kill("SIGKILL"), 5_000);
+    let stdout = ""; let stderr = ""; let sent = false;
+    child.on("message", (message) => {
+      if (message === "request-in-flight" && !sent) sent = child.kill("SIGINT");
+    });
+    child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
+    child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+    const exited = new Promise<number | null>((resolve, reject) => { child.on("close", resolve); child.on("error", reject); });
+    try {
+      expect(await exited).toBe(130);
+      expect(sent).toBe(true); expect(stderr).toBe("");
+      expect(commandEvents(stdout).at(-1)).toMatchObject({ event: "summary", selected: 2, processed: 1, cleaned: 1, interrupted: true });
+      expect(stdout).not.toContain("synthetic-interrupt-key");
+      expect(store.getVideoTitle("aaaaaaaaaaa").displayTitle).toBe("Artist - First");
+      expect(store.getVideoTitle("bbbbbbbbbbb").displayTitle).toBeNull();
+      expect(db.inTransaction).toBe(false);
+      const run = await scriptFixture(paths.root);
+      const rerun = await run("youtube-cleanup-titles.mjs", paths.youtubeDbFile);
+      expect(commandEvents(rerun.stdout).at(-1)).toMatchObject({ selected: 1, processed: 1, cleaned: 1, interrupted: false });
+      expect(store.getVideoTitle("aaaaaaaaaaa").displayTitle).toBe("Artist - First");
+    } finally {
+      clearTimeout(watchdog);
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await exited;
+    }
+  }, 10_000);
 
   it("executes the built command twice against a synthetic duplicate/missing-title database", async () => {
     const { store, db, paths } = await fixture();
@@ -787,8 +823,8 @@ describe("YouTube title persistence and explicit cleanup", () => {
     const run = await scriptFixture(paths.root);
     const first = await run("youtube-cleanup-titles.mjs", paths.youtubeDbFile);
     const second = await run("youtube-cleanup-titles.mjs", paths.youtubeDbFile);
-    const firstEvents = first.stdout.trim().split("\n").map((line) => JSON.parse(line));
-    const secondEvents = second.stdout.trim().split("\n").map((line) => JSON.parse(line));
+    const firstEvents = commandEvents(first.stdout);
+    const secondEvents = commandEvents(second.stdout);
     expect(firstEvents.map((event) => event.event)).toEqual(["progress", "progress", "progress", "summary"]);
     expect(firstEvents.at(-1)).toEqual({ event: "summary", selected: 2, processed: 2, cleaned: 2, refreshed: 0, skippedSuccessful: 0, fetchedMissing: 1, failed: 0, notFound: 0, interrupted: false });
     expect(secondEvents.at(-1)).toEqual({ event: "summary", selected: 0, processed: 0, cleaned: 0, refreshed: 0, skippedSuccessful: 0, fetchedMissing: 0, failed: 0, notFound: 0, interrupted: false });

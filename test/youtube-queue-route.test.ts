@@ -454,20 +454,23 @@ describe("youtube queue route", () => {
     seedPippalot(paths.youtubeDbFile);
     youtubeStore.addToQueue({ sourceId: "Tb0MC0jFv6M", url: "https://www.youtube.com/watch?v=Tb0MC0jFv6M" });
     youtubeStore.setAutomationPaused(true);
-    const orders = new Set<string>();
-
-    for (let attempt = 0; attempt < 12; attempt += 1) {
-      const response = await request(app).post("/api/youtube-queue/pippalot").send({});
-      expect(response.status).toBe(200);
-      expect(response.body).toEqual({ queued: 3 });
-      const videoIds = youtubeStore.getQueue().items.map((item) => item.videoId);
-      expect(new Set(videoIds)).toEqual(new Set(["GF3wagWwHjM", "Kdg4DLAPC4A", "NP0H491rRFU"]));
-      orders.add(videoIds.join(","));
+    const random = vi.spyOn(Math, "random");
+    try {
+      const load = async (draw: number) => {
+        random.mockReturnValue(draw);
+        await request(app).post("/api/youtube-queue/pippalot").send({}).expect(200, { queued: 3 });
+        const ids = youtubeStore.getQueue().items.map((item) => item.videoId);
+        expect([...ids].sort()).toEqual(["GF3wagWwHjM", "Kdg4DLAPC4A", "NP0H491rRFU"]);
+        return ids;
+      };
+      const firstOrder = await load(0);
+      expect(getTicks()).toBe(1);
+      expect(youtubeStore.isAutomationPaused()).toBe(false);
+      expect(await load(0.99)).not.toEqual(firstOrder);
+      expect(getTicks()).toBe(2);
+    } finally {
+      random.mockRestore();
     }
-
-    expect(orders.size).toBeGreaterThan(1);
-    expect(youtubeStore.isAutomationPaused()).toBe(false);
-    expect(getTicks()).toBe(12);
   });
 
   it("lists saved videos for trusted access only and validates removal targets", async () => {

@@ -47,9 +47,8 @@ path. These principles add project contracts, not a new process or review stage.
 - Permanent browser tooling needs a concrete crucial workflow and explicit need.
   Desktop browser checks do not prove P200/WebView106 behavior; distinguish synthetic,
   browser and explicitly authorized physical acceptance.
-- Inspect test setup before execution: `test/youtube-titles.test.ts` currently compiles
-  server code into root `dist/`, which the live service uses. Run that test/full suite
-  in an isolated source checkout rather than overwriting the household runtime.
+- Inspect test setup before execution. Use disposable build output for tests that
+  invoke built commands. Do not write to the served runtime.
 - Run the existing focused checks; use broader tests/builds for cross-cutting,
   authentication, storage or ownership changes. Do not repeat equivalent checks for
   unchanged source/artifacts or turn a temporary feature into a recovery platform.

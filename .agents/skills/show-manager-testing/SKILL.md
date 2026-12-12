@@ -30,9 +30,8 @@ Use the pinned runtime and Vitest's default readable reporter:
   only when useful, optionally alongside the default reporter. Logs/results can
   contain sensitive fixture output; do not commit or upload them. Retain needed
   diagnostics, then remove only the exact owned files/directories.
-- Run `test/youtube-titles.test.ts` and full suites in an isolated source
-  checkout: that test rebuilds root `dist/`, which the household service uses.
-  Worktrees do not isolate ports, data or devices.
+- Title CLI tests build into a disposable directory. Unit-only selections do not
+  build server code. Worktrees do not isolate ports, data, or devices.
 - Use synthetic providers and separate temporary data roots/SQLite fixtures,
   never credentials, live providers, household state or playback.
 - Prefer local fakes to shared global fake timers/mocks. Restore global patches
