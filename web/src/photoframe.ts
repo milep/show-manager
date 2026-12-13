@@ -9,21 +9,14 @@ const picture = document.querySelector<HTMLImageElement>("#frame-picture")!;
 const imageError = document.querySelector<HTMLElement>("#image-error")!;
 const bundledPicture = picture.src;
 
-let imageUpdatesOffline = false;
-function renderImageStatus() {
-  imageError.textContent = picture.hidden
-    ? "Image could not be loaded. Reload the page to try again."
-    : "Image updates unavailable — showing the last image.";
-  imageError.hidden = !picture.hidden && !imageUpdatesOffline;
-}
 function imageFailed() {
   picture.hidden = true;
-  renderImageStatus();
+  imageError.hidden = false;
 }
 picture.addEventListener("error", imageFailed);
 picture.addEventListener("load", () => {
   picture.hidden = false;
-  renderImageStatus();
+  imageError.hidden = true;
 });
 if (picture.complete && picture.naturalWidth === 0) imageFailed();
 
@@ -70,8 +63,6 @@ function start() {
   demoView.hidden = !demo;
   if (!demo) {
     stop = startPhotoframeImage((state) => {
-      imageUpdatesOffline = state.status === "offline";
-      renderImageStatus();
       if (state.status === "offline") return;
       const url = state.version
         ? new URL(`/assets/photoframe-current-${state.version}.png`, window.location.href).href

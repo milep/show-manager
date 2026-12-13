@@ -77,10 +77,10 @@ old uploads or image history are kept. Before the first upload, the bundled
 
 Image mode reads revision metadata from `/api/photoframe/time` every five seconds.
 It downloads image bytes only when the revision changes, using flat PNG aliases
-that always serve the one current file (not historical versions). Offline reads
-keep the last image visible if a metadata check fails. If the image download itself
-fails, use the wrapper’s existing **Retry** control. This temporary feature needs
-no APK or Pi gateway update.
+that always serve the one current file (not historical versions). If a metadata
+check fails, the frame keeps the last image on screen without a notice and continues
+checking for updates. If the image download itself fails, use the wrapper’s existing
+**Retry** control. This feature needs no APK or Pi gateway update.
 Use `/photoframe/#demo` for “Show manager”, the host clock and brightness demo.
 Disconnected updates are labelled; the last received time stays visible.
 Use trusted/tailnet access: the time API is not available to public QR sessions.

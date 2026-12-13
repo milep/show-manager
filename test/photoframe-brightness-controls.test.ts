@@ -92,7 +92,7 @@ describe("photoframe view selection", () => {
     window.dispatchEvent(new Event("pagehide"));
   });
 
-  it("changes the image URL only for a new revision and preserves the picture during offline reads", async () => {
+  it("shows only the last image during offline reads and resumes image updates", async () => {
     const { elements } = await mount("");
     const picture = elements.get("#frame-picture")!;
     const error = elements.get("#image-error")!;
@@ -103,15 +103,15 @@ describe("photoframe view selection", () => {
     expect(picture.src).toBe(`http://frame.test/assets/photoframe-current-${version}.png`);
     native.renderImage!({ status: "ready", version });
     expect(picture.srcWrites).toBe(1);
+    picture.dispatchEvent(new Event("load"));
     native.renderImage!({ status: "offline" });
     expect(picture.hidden).toBe(false);
-    expect(error.hidden).toBe(false);
-    expect(error.textContent).toContain("showing the last image");
-    picture.dispatchEvent(new Event("load"));
-    expect(error.hidden).toBe(false);
-    native.renderImage!({ status: "ready", version });
     expect(error.hidden).toBe(true);
     expect(picture.srcWrites).toBe(1);
+    const nextVersion = "b".repeat(64);
+    native.renderImage!({ status: "ready", version: nextVersion });
+    expect(picture.src).toBe(`http://frame.test/assets/photoframe-current-${nextVersion}.png`);
+    expect(picture.srcWrites).toBe(2);
   });
 
   it("keeps failed image loading visible, including errors before scripts initialized", async () => {
