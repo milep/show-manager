@@ -654,8 +654,9 @@ Enable and start `show-manager-pi-reboot.timer`. Check the times with
 
 The Pi checks for updates at 02:30 and installs them at 02:45 Helsinki time.
 If the Pi is off, it skips the missed run. At 04:00 Helsinki time, the Pi
-reboots only if an update reports that it needs a reboot, no user is logged
-in, and neither APT job is active. The reboot check skips a late timer event.
+reboots only if an update reports that it needs a reboot and no package
+update is active. A logged-in user does not block the reboot.
+The reboot check skips a late timer event.
 Network updates can interrupt SSH. Use the local console if SSH does not return.
 
 To pause the jobs, disable the three timers with `systemctl disable --now`.

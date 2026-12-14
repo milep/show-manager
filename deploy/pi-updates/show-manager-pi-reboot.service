@@ -7,7 +7,9 @@ Type=oneshot
 Environment=TZ=Europe/Helsinki
 # Skip a late timer event after a clock change.
 ExecCondition=/bin/sh -ec 'current=$$(/usr/bin/date +%%H:%%M); test "$$current" = 04:00'
-ExecCondition=/bin/sh -ec 'logged_in=$$(/usr/bin/users); test -z "$$logged_in"'
 ExecCondition=/bin/sh -ec 'state=$$(/usr/bin/systemctl show -p ActiveState --value apt-daily.service); test "$$state" = inactive'
 ExecCondition=/bin/sh -ec 'state=$$(/usr/bin/systemctl show -p ActiveState --value apt-daily-upgrade.service); test "$$state" = inactive'
-ExecStart=/usr/bin/systemctl --check-inhibitors=yes reboot
+# Also check for APT or dpkg work started outside the timers.
+ExecCondition=/bin/sh -ec 'locks=$$(/usr/bin/lslocks --noheadings --notruncate --output PATH); case "$$locks" in *"/var/lib/apt/lists/lock"*|*"/var/cache/apt/archives/lock"*|*"/var/lib/dpkg/lock"*) exit 1 ;; esac'
+# The root default respects strong shutdown inhibitors but ignores login sessions.
+ExecStart=/usr/bin/systemctl reboot
