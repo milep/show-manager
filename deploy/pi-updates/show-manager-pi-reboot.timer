@@ -1,0 +1,10 @@
+[Unit]
+Description=Check if the Pi needs a reboot at 04:00 Helsinki time
+
+[Timer]
+OnCalendar=*-*-* 04:00:00 Europe/Helsinki
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=timers.target
