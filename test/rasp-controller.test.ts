@@ -11,6 +11,17 @@ import { makeConfig, makeTempPaths } from "./test-helpers";
 const exec = promisify(execFile);
 
 describe("RaspController", () => {
+  it("shows the login QR code on the dedicated display console", async ({ onTestFinished }) => {
+    const paths = await makeTempPaths();
+    onTestFinished(() => rm(paths.root, { recursive: true, force: true }));
+    const run = vi.fn<CommandRunner>().mockResolvedValue({ stdout: "", stderr: "" });
+    const controller = new RaspController(makeConfig(), paths, new ShowStateStore(paths), run);
+
+    await controller.showQrCode("HTTPS://EXAMPLE.TEST/QR");
+
+    expect(run).toHaveBeenLastCalledWith("ssh", ["rasp", expect.stringContaining("openvt -f -s -w -c 2 -- mpv")]);
+  });
+
   it("parses status output", () => {
     const legacy = parseRemoteStatus("state=running release=apply-1 pid=123 log=/tmp/player.log");
     expect(legacy).not.toHaveProperty("verifiedReleaseId");

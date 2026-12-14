@@ -2,6 +2,13 @@ import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
 describe("show-player.service", () => {
+  it("reserves only the display console when installing the player", async () => {
+    const installer = await readFile("scripts/install-rasp-player.sh", "utf8");
+
+    expect(installer).toContain("getty@tty2.service");
+    expect(installer).not.toContain("getty@tty1.service");
+  });
+
   it("starts the active slideshow once without crash recovery", async () => {
     const unit = await readFile("deploy/systemd/show-player.service", "utf8");
 

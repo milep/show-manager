@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmod, copyFile, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { DraftShow, LibraryState, MediaAsset } from "../../../shared/show-schema.js";
-import { RASP_ACTIVE_ROOT } from "../config.js";
+import { RASP_ACTIVE_ROOT, RASP_PLAYER_VT } from "../config.js";
 import type { DataRootPaths } from "./data-root.js";
 import { hashDraftShow } from "./show-state-store.js";
 
@@ -67,7 +67,7 @@ mkdir -p "$PLAYER_ROOT"
 rm -f "$LOG_FILE" "$PID_FILE"
 touch "$LOG_FILE"
 # Present still images immediately instead of queuing them until the next entry.
-exec openvt -f -s -w -c 1 -- mpv --fs --no-terminal --really-quiet --audio=no --vo=gpu --gpu-context=drm --swapchain-depth=1 --loop-playlist=inf --image-display-duration="$IMAGE_DURATION" ${playlistArg} >> "$LOG_FILE" 2>&1
+exec openvt -f -s -w -c ${RASP_PLAYER_VT} -- mpv --fs --no-terminal --really-quiet --audio=no --vo=gpu --gpu-context=drm --swapchain-depth=1 --loop-playlist=inf --image-display-duration="$IMAGE_DURATION" ${playlistArg} >> "$LOG_FILE" 2>&1
 `;
 
     const script = `#!/usr/bin/env bash

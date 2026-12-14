@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export const MAX_UPLOAD_BYTES = 250_000_000;
 export const RASP_ACTIVE_ROOT = "/home/pi/show-player";
+export const RASP_PLAYER_VT = 2;
 export const RASP_RELEASES_TO_KEEP = 3;
 export const PUBLIC_ACCESS_HEADER = "x-show-manager-access";
 export const PUBLIC_ACCESS_VALUE = "public";

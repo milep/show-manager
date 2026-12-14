@@ -40,7 +40,7 @@ describe("PlaylistBundleService", () => {
     const launchScript = await readFile(bundle.launchScriptPath, "utf8");
     const script = await readFile(bundle.runScriptPath, "utf8");
     expect(playlist.trim().split("\n")).toEqual(["media/001-video-1.mp4", "media/001-video-1.mp4", "media/002-image-1.jpg"]);
-    expect(launchScript).toContain("exec openvt -f -s -w -c 1 -- mpv --fs --no-terminal");
+    expect(launchScript).toContain("exec openvt -f -s -w -c 2 -- mpv --fs --no-terminal");
     expect(launchScript).not.toContain("nohup");
     expect(launchScript).toContain("--swapchain-depth=1");
     expect(script).toContain('sudo systemctl start "$PLAYER_SERVICE"');

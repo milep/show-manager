@@ -1,6 +1,6 @@
 import { appendFile, writeFile } from "node:fs/promises";
 import { remoteStatusSchema, type ApplyOutcome, type LastApplied, type RemoteStatus } from "../../../shared/show-schema.js";
-import { RASP_ACTIVE_ROOT, RASP_RELEASES_TO_KEEP, type ShowManagerConfig } from "../config.js";
+import { RASP_ACTIVE_ROOT, RASP_PLAYER_VT, RASP_RELEASES_TO_KEEP, type ShowManagerConfig } from "../config.js";
 import type { DataRootPaths } from "./data-root.js";
 import type { BuiltBundle } from "./playlist-bundle.js";
 import { renderQrGif } from "./qr-code.js";
@@ -104,7 +104,7 @@ export class RaspController {
     await this.run("scp", [this.paths.qrImageFile, `${this.config.raspSshTarget}:${remoteQrPath}`]);
     await this.runRemoteShell(`if [[ -x ${shellEscape(activeRunScript)} ]]; then ${shellEscape(activeRunScript)} stop || true; fi; ${this.stopRemotePlayersScript()}`);
     await this.runRemoteShell(
-      `sudo rm -f ${shellEscape(this.playerLogFile())} ${shellEscape(this.playerPidFile())}; touch ${shellEscape(this.playerLogFile())}; nohup sudo openvt -f -s -w -c 1 -- mpv --fs --no-terminal --really-quiet --loop-file=inf --image-display-duration=inf ${shellEscape(remoteQrPath)} >> ${shellEscape(this.playerLogFile())} 2>&1 & echo $! > ${shellEscape(this.playerPidFile())}`,
+      `sudo rm -f ${shellEscape(this.playerLogFile())} ${shellEscape(this.playerPidFile())}; touch ${shellEscape(this.playerLogFile())}; nohup sudo openvt -f -s -w -c ${RASP_PLAYER_VT} -- mpv --fs --no-terminal --really-quiet --loop-file=inf --image-display-duration=inf ${shellEscape(remoteQrPath)} >> ${shellEscape(this.playerLogFile())} 2>&1 & echo $! > ${shellEscape(this.playerPidFile())}`,
     );
   }
 
