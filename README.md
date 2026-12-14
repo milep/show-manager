@@ -621,7 +621,8 @@ Apply a fresh show after the first service installation.
 The fresh bundle uses native `systemd` lifecycle control.
 The service starts the active `mpv` slideshow once during boot.
 The slideshow and login QR code use TTY2. The installer masks
-`getty@tty2.service` so a login prompt does not use that console.
+`getty@tty2.service` and `autovt@tty2.service` so a login prompt does not use
+that console.
 The installer does not change TTY1 or SSH access. If an earlier player
 installation masked `getty@tty1.service`, restore it after you apply a new
 show that uses TTY2.

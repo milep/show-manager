@@ -5,7 +5,7 @@ describe("show-player.service", () => {
   it("reserves only the display console when installing the player", async () => {
     const installer = await readFile("scripts/install-rasp-player.sh", "utf8");
 
-    expect(installer).toContain("getty@tty2.service");
+    expect(installer).toContain("systemctl mask --now getty@tty2.service autovt@tty2.service");
     expect(installer).not.toContain("getty@tty1.service");
   });
 
