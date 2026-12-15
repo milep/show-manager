@@ -1,4 +1,5 @@
 """Pure clock and mocked ADB checks; never touches a device."""
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import fcntl
 import json
@@ -6,6 +7,7 @@ import tempfile
 import importlib.util
 from pathlib import Path
 import subprocess
+from threading import Event
 import unittest
 from unittest.mock import patch
 
@@ -155,8 +157,9 @@ class DisplayControlsTest(unittest.TestCase):
         self.state = root / "state"
         self.state.mkdir()
         (self.state / "control.lock").touch(mode=0o600)
-        self.light = root / "backlight"
-        self.light.mkdir()
+        self.backlights = root / "backlight"
+        self.light = self.backlights / "10-0045"
+        self.light.mkdir(parents=True)
         (self.light / "brightness").write_text("31")
         (self.light / "max_brightness").write_text("31")
         (self.light / "actual_brightness").symlink_to("brightness")
@@ -164,7 +167,7 @@ class DisplayControlsTest(unittest.TestCase):
         self.calls = []
         self.fail_sleep = False
         self.fail_wake = False
-        for name, value in [("STATE_ROOT", self.state), ("BACKLIGHT", self.light), ("DEADLINE", None)]:
+        for name, value in [("STATE_ROOT", self.state), ("BACKLIGHT_ROOT", self.backlights), ("DEADLINE", None)]:
             patcher = patch.object(schedule, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -197,6 +200,170 @@ class DisplayControlsTest(unittest.TestCase):
 
     def intent(self):
         return json.loads((self.state / "intent.json").read_text())
+
+    def test_manual_controls_work_with_the_rebuilt_pis_backlight_name(self):
+        self.light.rename(self.backlights / "panel_backlight@1")
+        self.assertEqual(schedule.execute("off", DAY)["pi"]["observed"], "off")
+        self.assertEqual(schedule.execute("resume", NIGHT)["pi"]["brightness"], 31)
+
+    def test_ambiguous_backlights_fail_closed(self):
+        (self.backlights / "panel_backlight@1").mkdir()
+        self.assertIsNotNone(schedule.execute("off", DAY)["pi"]["error"])
+        self.assertEqual((self.light / "brightness").read_text(), "31")
+
+    def test_pi_schedule_saves_brightness_and_restores_it_without_contacting_frame(self):
+        (self.light / "brightness").write_text("17")
+        schedule.execute("pi-schedule", NIGHT)
+        self.assertEqual(self.calls, [])
+        self.assertEqual((self.light / "brightness").read_text(), "0")
+        self.assertEqual(self.intent()["restoreBrightness"], 17)
+        self.assertEqual(self.intent()["frameSchedule"], "enabled")
+        self.assertEqual(schedule.execute("status", NIGHT)["pi"]["desired"], "off")
+        self.calls.clear()
+        # Boot firmware may restore its default brightness overnight.
+        (self.light / "brightness").write_text("31")
+        schedule.execute("pi-schedule", NIGHT)
+        self.assertEqual(self.intent()["restoreBrightness"], 17)
+        schedule.execute("pi-schedule", DAY)
+        self.assertEqual((self.light / "brightness").read_text(), "17")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(schedule.execute("status", DAY)["pi"]["desired"], "on")
+
+    def test_pi_schedule_does_not_override_manual_off_or_claim_an_already_dark_display(self):
+        (self.light / "brightness").write_text("0")
+        schedule.execute("pi-schedule", NIGHT)
+        schedule.execute("pi-schedule", DAY)
+        self.assertFalse((self.state / "intent.json").exists())
+        (self.light / "brightness").write_text("17")
+        schedule.execute("off", DAY)
+        self.calls.clear()
+        schedule.execute("pi-schedule", DAY)
+        self.assertEqual((self.light / "brightness").read_text(), "0")
+        self.assertEqual(self.intent()["frameSchedule"], "held")
+        self.assertEqual(self.calls, [])
+
+    def test_failed_pi_night_write_does_not_make_timer_wake_an_externally_darkened_display(self):
+        brightness = self.light / "brightness"
+        brightness.write_text("17")
+        with patch.object(schedule, "set_backlight", side_effect=OSError("synthetic write denied")):
+            with self.assertRaises(OSError): schedule.execute("pi-schedule", NIGHT)
+        self.assertEqual(brightness.read_text(), "17")
+        brightness.write_text("0")
+        schedule.execute("pi-schedule", DAY)
+        self.assertEqual(brightness.read_text(), "0")
+        self.assertEqual(self.calls, [])
+
+    def test_pi_timer_does_not_claim_darkness_during_an_external_transition(self):
+        brightness = self.light / "brightness"
+        brightness.write_text("17")
+        schedule.execute("off", DAY)
+        schedule.execute("resume", DAY)
+        self.calls.clear()
+        brightness.write_text("0")
+        with patch.object(schedule, "backlight_values", side_effect=[(0, 17, 31), (0, 0, 31)]):
+            schedule.execute("pi-schedule", NIGHT)
+        schedule.execute("pi-schedule", DAY)
+        self.assertEqual(brightness.read_text(), "0")
+        self.assertEqual(self.calls, [])
+
+    def test_manual_resume_does_not_resave_stale_state_after_marker_clear(self):
+        schedule.execute("pi-schedule", NIGHT)
+        self.power = ASLEEP
+        save = schedule.save_state
+        read = schedule.read_state
+        replaced = False
+
+        def fail_after_replace(state):
+            nonlocal replaced
+            save(state)
+            if "piScheduledOff" not in state and not replaced:
+                replaced = True
+                raise OSError("synthetic directory sync failure")
+
+        def read_with_error():
+            if replaced:
+                raise OSError("synthetic re-read failure")
+            return read()
+
+        with patch.object(schedule, "save_state", side_effect=fail_after_replace), patch.object(schedule, "read_state", side_effect=read_with_error):
+            result = schedule.execute("resume", DAY)
+        self.assertEqual(result["pi"]["observed"], "on")
+        self.assertEqual(result["desired"], "unknown")
+        self.assertNotIn("piScheduledOff", self.intent())
+        self.assertEqual(self.intent()["frameSchedule"], "held")
+        self.assertIn(("shell", "input", "keyevent", "KEYCODE_WAKEUP"), self.calls)
+
+    def test_failure_to_save_verified_darkness_leaves_manual_recovery(self):
+        brightness = self.light / "brightness"
+        brightness.write_text("17")
+        save = schedule.save_state
+
+        def fail_to_save_marker(state):
+            if state.get("piScheduledOff"):
+                raise OSError("synthetic disk failure")
+            save(state)
+
+        with patch.object(schedule, "save_state", side_effect=fail_to_save_marker):
+            with self.assertRaises(OSError): schedule.execute("pi-schedule", NIGHT)
+        self.assertEqual(brightness.read_text(), "0")
+        self.assertEqual(self.intent()["restoreBrightness"], 17)
+        schedule.execute("pi-schedule", DAY)
+        self.assertEqual(brightness.read_text(), "0")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(schedule.execute("resume", DAY)["pi"]["brightness"], 17)
+
+    def test_failed_manual_resume_keeps_existing_morning_restore(self):
+        brightness = self.light / "brightness"
+        brightness.write_text("17")
+        schedule.execute("pi-schedule", NIGHT)
+        with patch.object(schedule, "set_backlight", side_effect=OSError("synthetic write denied")):
+            failed = schedule.execute("resume", NIGHT)
+        self.assertIsNotNone(failed["pi"]["error"])
+        self.calls.clear()
+        schedule.execute("pi-schedule", DAY)
+        self.assertEqual(brightness.read_text(), "17")
+        self.assertEqual(self.calls, [])
+
+    def test_pi_morning_boot_restores_the_saved_value_not_the_firmware_default(self):
+        brightness = self.light / "brightness"
+        brightness.write_text("17")
+        schedule.execute("pi-schedule", NIGHT)
+        brightness.write_text("31")
+        schedule.execute("pi-schedule", DAY)
+        self.assertEqual(brightness.read_text(), "17")
+        self.assertEqual(self.calls, [])
+
+    def test_pi_schedule_respects_manual_resume_at_night(self):
+        schedule.execute("pi-schedule", NIGHT)
+        resumed = schedule.execute("resume", NIGHT)
+        self.assertEqual((resumed["pi"]["desired"], resumed["pi"]["observed"]), ("on", "on"))
+        self.assertFalse(any("KEYCODE_WAKEUP" in call for call in self.calls))
+
+    def test_pi_schedule_waits_for_the_shared_lock(self):
+        waiting = Event()
+        original_flock = fcntl.flock
+
+        def observe_lock(lock, mode):
+            self.assertEqual(mode, fcntl.LOCK_EX)
+            waiting.set()
+            original_flock(lock, mode)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with (self.state / "control.lock").open("r") as held:
+                original_flock(held, fcntl.LOCK_EX)
+                with patch.object(fcntl, "flock", side_effect=observe_lock):
+                    result = pool.submit(schedule.execute, "pi-schedule", NIGHT)
+                    self.assertTrue(waiting.wait(2))
+                    self.assertEqual((self.light / "brightness").read_text(), "31")
+            result.result(timeout=2)
+        self.assertEqual((self.light / "brightness").read_text(), "0")
+        self.assertEqual(self.calls, [])
+
+    def test_pi_schedule_saves_intent_before_switching_off(self):
+        with patch.object(schedule, "save_state", side_effect=OSError("synthetic disk failure")):
+            with self.assertRaises(OSError): schedule.execute("pi-schedule", NIGHT)
+        self.assertEqual((self.light / "brightness").read_text(), "31")
+        self.assertEqual(self.calls, [])
 
     def test_off_persists_across_timer_and_restores_prior_brightness_idempotently(self):
         (self.light / "brightness").write_text("17")
@@ -332,6 +499,7 @@ class DisplayControlsTest(unittest.TestCase):
             self.assertEqual(result["desired"], "unknown")
             self.assertIsNotNone(result["error"])
         with self.assertRaises(ValueError): schedule.execute(None, DAY)
+        with self.assertRaises(ValueError): schedule.execute("pi-schedule", NIGHT)
         self.assertFalse(any("input" in call or "am" in call or "connect" in call for call in self.calls))
         self.assertEqual((self.light / "brightness").read_text(), "31")
 

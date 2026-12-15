@@ -1,0 +1,22 @@
+[Unit]
+Description=Apply the Pi touchscreen Helsinki backlight schedule
+
+[Service]
+Type=oneshot
+User=pi
+Group=pi
+StateDirectory=show-manager-displays
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -B /opt/photoframe-schedule/display-controls-v1.py pi-schedule
+TimeoutStartSec=60
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ReadWritePaths=-/sys/class/backlight/10-0045/brightness -/sys/class/backlight/panel_backlight@1/brightness
+PrivateTmp=true
+PrivateDevices=true
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+UMask=0077

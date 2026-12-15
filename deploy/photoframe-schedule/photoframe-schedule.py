@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Control Pi/P200 displays without touching Pi playback; own the Helsinki frame schedule."""
+"""Control Pi and P200 displays without stopping Pi playback."""
 from datetime import datetime, timezone
 from contextlib import redirect_stdout
 import argparse
@@ -20,7 +20,8 @@ APP = "com.showmanager.photoframe"
 COMPONENT = APP + "/.MainActivity"
 HELSINKI = ZoneInfo("Europe/Helsinki")
 STATE_ROOT = Path("/var/lib/show-manager-displays")
-BACKLIGHT = Path("/sys/class/backlight/10-0045")
+BACKLIGHT_ROOT = Path("/sys/class/backlight")
+BACKLIGHT_NAMES = ("10-0045", "panel_backlight@1")
 DEADLINE = None
 ERRORS = (OSError, ValueError, RuntimeError, subprocess.SubprocessError)
 
@@ -118,7 +119,9 @@ def read_state():
     except FileNotFoundError:
         # Preserve the existing timer's behavior before the first manual command.
         return {"version": 1, "desired": "resumed", "frameSchedule": "enabled", "restoreBrightness": None}
-    if (not isinstance(state, dict) or set(state) != {"version", "desired", "frameSchedule", "restoreBrightness"}
+    fields = {"version", "desired", "frameSchedule", "restoreBrightness"}
+    if (not isinstance(state, dict) or set(state) not in (fields, fields | {"piScheduledOff"})
+            or type(state.get("piScheduledOff", False)) is not bool
             or type(state["version"]) is not int or state["version"] != 1
             or state["desired"] not in ("off", "resumed")
             or state["frameSchedule"] not in ("enabled", "held")
@@ -149,17 +152,25 @@ def save_state(state):
             os.unlink(temporary)
 
 
-def backlight_values():
-    maximum = read_int(BACKLIGHT / "max_brightness")
-    brightness = read_int(BACKLIGHT / "brightness")
-    actual = read_int(BACKLIGHT / "actual_brightness")
+def find_backlight():
+    matches = [BACKLIGHT_ROOT / name for name in BACKLIGHT_NAMES if (BACKLIGHT_ROOT / name).is_dir()]
+    if len(matches) != 1:
+        raise RuntimeError("Expected exactly one supported Pi touchscreen backlight")
+    return matches[0]
+
+
+def backlight_values(backlight):
+    maximum = read_int(backlight / "max_brightness")
+    brightness = read_int(backlight / "brightness")
+    actual = read_int(backlight / "actual_brightness")
     if maximum <= 0 or max(brightness, actual) > maximum:
         raise ValueError("Invalid backlight values")
     return brightness, actual, maximum
 
 
 def change_backlight(action, state):
-    brightness, actual, maximum = backlight_values()
+    backlight = find_backlight()
+    brightness, _, maximum = backlight_values(backlight)
     if action == "off":
         if brightness > 0:
             state["restoreBrightness"] = brightness
@@ -168,28 +179,69 @@ def change_backlight(action, state):
     elif brightness > 0:
         target = brightness
     else:
-        target = state["restoreBrightness"]
-        if target is None or target > maximum:
-            raise RuntimeError("No valid prior positive Pi brightness; restore brightness manually before using Resume")
+        target = restore_target(state, maximum)
+    set_backlight(backlight, brightness, target)
+
+
+def restore_target(state, maximum):
+    target = state["restoreBrightness"]
+    if target is None or target > maximum:
+        raise RuntimeError("No valid prior positive Pi brightness; restore brightness manually before using Resume")
+    return target
+
+
+def set_backlight(backlight, brightness, target):
     if brightness != target:
-        (BACKLIGHT / "brightness").write_text(str(target))
-    brightness, actual, _ = backlight_values()
+        (backlight / "brightness").write_text(str(target))
+    brightness, actual, _ = backlight_values(backlight)
     if brightness != target or actual != target:
         raise RuntimeError("Pi brightness write not verified by actual_brightness")
+
+
+def reconcile_pi_schedule(state, now):
+    if state["desired"] == "off":
+        return
+    scheduled_off = state.get("piScheduledOff", False)
+    day = daytime(now or datetime.now(timezone.utc))
+    if day and not scheduled_off:
+        return
+
+    backlight = find_backlight()
+    brightness, _, maximum = backlight_values(backlight)
+    if day:
+        set_backlight(backlight, brightness, restore_target(state, maximum))
+        del state["piScheduledOff"]
+        save_state(state)
+        print("Helsinki day: Pi backlight restored", flush=True)
+        return
+
+    if not scheduled_off:
+        if brightness == 0:
+            # Someone else requested darkness. Verify it without taking ownership.
+            set_backlight(backlight, brightness, 0)
+            return
+        state["restoreBrightness"] = brightness
+        save_state(state)
+    set_backlight(backlight, brightness, 0)
+    # Claim the morning restore only after the hardware confirms darkness.
+    if not scheduled_off:
+        state["piScheduledOff"] = True
+        save_state(state)
+    print("Helsinki night: Pi backlight off", flush=True)
 
 
 def snapshot(state, now, errors=None, error=None):
     now = now or datetime.now(timezone.utc)
     errors = errors or {}
     desired = state["desired"] if state else "unknown"
-    pi_desired = "unknown" if not state else "off" if desired == "off" else "on"
+    pi_desired = "unknown" if not state else "off" if desired == "off" or state.get("piScheduledOff") else "on"
     frame_desired = "unknown" if not state else "off" if desired == "off" or not daytime(now) else "on"
     pi = {"desired": pi_desired, "observed": "unknown", "brightness": None,
           "actualBrightness": None, "restoreBrightness": state["restoreBrightness"] if state else None,
           "error": errors.get("pi")}
     frame = {"desired": frame_desired, "observed": "unknown", "error": errors.get("frame")}
     try:
-        brightness, actual, _ = backlight_values()
+        brightness, actual, _ = backlight_values(find_backlight())
         pi.update(brightness=brightness, actualBrightness=actual)
         if brightness == 0 and actual == 0:
             pi["observed"] = "off"
@@ -224,16 +276,19 @@ def unavailable(now, error):
 
 
 def execute(action=None, now=None):
+    automatic = action in (None, "pi-schedule")
     try:
         # Provision once during installation; even status opens an EXISTING file read-only.
         # Never replace/unlink this inode: SSH commands and the timer share its flock.
         with (STATE_ROOT / "control.lock").open("r") as lock:
             mode = fcntl.LOCK_SH if action == "status" else fcntl.LOCK_EX
-            fcntl.flock(lock, mode | fcntl.LOCK_NB)
+            # The Pi boundary timer waits for the frame tick or manual command.
+            # systemd bounds that wait; those other callers still fail if busy.
+            fcntl.flock(lock, mode if action == "pi-schedule" else mode | fcntl.LOCK_NB)
             try:
                 state = read_state()
             except ERRORS as failure:
-                if action is None:
+                if automatic:
                     raise
                 return snapshot(None, now, error=str(failure))
             if action is None:
@@ -242,19 +297,37 @@ def execute(action=None, now=None):
                 else:
                     reconcile(now)
                 return
+            if action == "pi-schedule":
+                reconcile_pi_schedule(state, now)
+                return
             if action == "status":
                 return snapshot(state, now)
+            if action == "off":
+                state.pop("piScheduledOff", None)
             state.update(desired="off" if action == "off" else "resumed", frameSchedule="held")
             save_state(state)
             errors = {}
+            state_error = None
             try:
                 change_backlight(action, state)
+                if action == "resume" and state.get("piScheduledOff"):
+                    resumed = dict(state)
+                    del resumed["piScheduledOff"]
+                    try:
+                        save_state(resumed)
+                    except ERRORS:
+                        try:
+                            state = read_state()
+                        except ERRORS as failure:
+                            state_error = str(failure)
+                        raise
+                    state = resumed
             except ERRORS as failure:
                 errors["pi"] = str(failure)
             try:
                 with redirect_stdout(sys.stderr):
                     reconcile(now, allow_awake=action == "resume")
-                if action == "resume":
+                if action == "resume" and state_error is None:
                     state["frameSchedule"] = "enabled"
                     save_state(state)
             except ERRORS as failure:
@@ -262,30 +335,32 @@ def execute(action=None, now=None):
                 # Failed frame effects retain the initial persisted hold. A failed
                 # enabling save may already have replaced the file: re-read intent
                 # rather than falsely promising that the timer is still held.
-                try:
-                    state = read_state()
-                except ERRORS as state_failure:
-                    return snapshot(None, now, errors, error=str(state_failure))
-            return snapshot(state, now, errors)
+                if state_error is None:
+                    try:
+                        state = read_state()
+                    except ERRORS as state_failure:
+                        state_error = str(state_failure)
+            return snapshot(state if state_error is None else None, now, errors, error=state_error)
     except ERRORS as failure:
-        if action is None:
+        if automatic:
             raise
         return unavailable(now, str(failure))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", nargs="?", choices=("off", "resume", "status"))
+    parser.add_argument("action", nargs="?", choices=("off", "resume", "status", "pi-schedule"))
     args = parser.parse_args()
     DEADLINE = time.monotonic() + 45
     # A lost SSH connection is uncertain, not cancellation/rollback. Finish within
     # the deadline, keep the shared lock, and never replay a manual command.
-    if args.action:
+    ssh_command = args.action in ("off", "resume", "status")
+    if ssh_command:
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
     try:
         result = execute(args.action)
-        if args.action:
+        if ssh_command:
             print(json.dumps(result), flush=True)
     except ERRORS as error:
-        print("Photoframe schedule failed: " + str(error), file=sys.stderr, flush=True)
+        print("Display schedule failed: " + str(error), file=sys.stderr, flush=True)
         sys.exit(1)

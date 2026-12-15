@@ -1,4 +1,4 @@
-# Display controls and P200 schedule
+# Display controls and schedules
 
 The trusted Show Manager root page has **Displays off**, **Resume displays** and
 **Check status**. Public/QR sessions cannot use the display API. Mutations require
@@ -10,7 +10,7 @@ Pi mpv, media, show releases, persisted playback pause, or playlist state.
 - **Resume displays:** restore the Pi's saved positive brightness. Release the frame
   hold only after the frame operation is verified. The P200 is awake only during
   **07:00 inclusive–23:00 exclusive Europe/Helsinki**; at night Resume keeps it asleep.
-- Pi mpv keeps running throughout. Neither the timer nor status changes the Pi
+- Pi mpv keeps running throughout. The P200 timer and status do not change the Pi
   backlight. Resume with an already-positive Pi brightness leaves it alone.
 - Repeated Off preserves the saved positive brightness, not zero. If no prior
   positive value is known, Resume reports a Pi error rather than guessing a value.
@@ -19,10 +19,11 @@ Pi mpv, media, show releases, persisted playback pause, or playlist state.
   There are no automatic manual-command retries.
 
 The Pi is the single state/locking owner: `/var/lib/show-manager-displays/intent.json`
-(version 1, `desired`, `frameSchedule`, `restoreBrightness`) and the stable
-`control.lock` inode. Every manual command and timer run uses the same nonblocking
-process lock; busy calls fail visibly rather than queueing. State is saved atomically
-before hardware writes. Off holds the timer across reboot. An unverified frame
+(version 1, `desired`, `frameSchedule`, `restoreBrightness`, and optional
+`piScheduledOff`) and the stable `control.lock` inode. All commands use the same
+lock. Only the Pi boundary timer waits for it, within the service timeout.
+Other busy calls fail visibly. The helper saves intent before hardware writes.
+Off holds the schedules across reboot. An unverified frame
 Resume leaves the frame held until another explicit Resume; the timer does not replay
 that manual operation. A verified frame Resume enables normal scheduling even if the
 Pi backlight failed (a partial result). If the enabling save itself fails, the response
@@ -44,6 +45,27 @@ settings; the helper uses a fixed address and cannot follow lease changes. Mutat
 may reconnect that serial, never start/restart shared ADB or scan. Wi-Fi ADB
 authorization may need manual recovery after device reboot.
 A hard-powered-off frame cannot be woken. The helper never changes frame brightness.
+
+## Pi touchscreen schedule
+
+`pi-display-schedule.timer` checks at boot and at 07:00 and 23:00 Helsinki time.
+At night it saves the current brightness and sets the Pi touchscreen backlight to
+zero. In the morning it restores the saved level only if the schedule verified
+that it turned the backlight off. It does not contact the P200 or TV or stop mpv.
+If the backlight went dark but the helper could not save the result, use Resume
+to restore the saved brightness.
+
+**Displays off** holds the Pi schedule until **Resume displays**. The Pi timer does
+not write the backlight while that hold is active. Resume can light the Pi at
+night; the next scheduled check uses the normal time window.
+
+Install `pi-display-schedule.service` and `pi-display-schedule.timer` from
+`deploy/photoframe-schedule/` with the current helper and existing state directory.
+Reload systemd and enable and start `pi-display-schedule.timer` only. This does not
+enable the separate P200 timer. To pause the Pi schedule, use
+`sudo systemctl disable --now pi-display-schedule.timer`. If it is dark, use
+**Resume displays** to restore the backlight. Do not reinstall an older helper
+while the intent file contains `piScheduledOff`: older versions reject that field.
 
 ## Status and uncertainty
 
@@ -80,7 +102,8 @@ while a helper could be running. Do not remove intent on update: that would lose
 manual hold and saved brightness. Resume only the previously approved timer state;
 do not enable a previously paused timer incidentally.
 
-Copy the three files from `deploy/photoframe-schedule/` to the Pi, then provision:
+Copy the helper and the two `photoframe-schedule` units from
+`deploy/photoframe-schedule/` to the Pi, then provision:
 
 ```sh
 sudo install -d -m 0755 /opt/photoframe-schedule
@@ -96,9 +119,10 @@ sudo systemctl daemon-reload
 writable state directory under `ProtectSystem=strict`. Keep `ProtectHome=read-only`
 and `PrivateDevices=true`: the timer uses loopback ADB, never sysfs writes. Manual
 SSH runs as the configured Pi user (`pi`), using its existing `video` group access to
-`/sys/class/backlight/10-0045/brightness`. No sudo, `bl_power`, device permissions,
-or broad service access changes are needed. If brightness access fails, report and
-resolve it explicitly rather than broadening permissions.
+the brightness attribute of one supported backlight (`10-0045` or
+`panel_backlight@1`). The Pi timer uses the same access and cannot use ADB.
+No sudo, `bl_power`, or device permission changes are needed for brightness writes.
+If brightness access fails, resolve it explicitly rather than broadening permissions.
 
 These commands are only for an approved first schedule activation:
 
